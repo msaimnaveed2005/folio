@@ -10,11 +10,10 @@ const BOOK_WORLDS = {
         darkImage: "/books/classic-novel-dark.jpg",
         alt: "Open leather-bound classic novel resting on a mahogany library desk",
         stageBg: "bg-[#19110C]",
-        aspect: 1220 / 668,
         mobileCard: "border-l-[#5A3825] bg-[#FAF3E3] text-[#2A2018] ring-[#D6C7A9]",
         mobileRibbon: "bg-gradient-to-b from-[#8B1E24] to-[#5E1116]",
-        // Tightly calibrated for the cropped 1220x668 full-viewport frame (~74.6% width inside sheets)
-        pageBox: { top: "9.2%", right: "13.0%", bottom: "18.2%", left: "12.4%" },
+        // Tightly calibrated inside sheets while filling full widescreen width
+        pageBox: { top: "9.0%", right: "12.2%", bottom: "18.0%", left: "11.8%" },
         flipPaperBg: "#EAE0C8",
         darkFlipPaperBg: "#1F232B",
         ornateCorners: false,
@@ -24,10 +23,9 @@ const BOOK_WORLDS = {
         darkImage: "/books/fantasy-tome-dark.jpg",
         alt: "Open fantasy grimoire with aged parchment pages on a candlelit carved oak desk",
         stageBg: "bg-[#0D0F18]",
-        aspect: 1220 / 668,
         mobileCard: "border-l-[#252B48] bg-[#EFE3C5] text-[#2B1F14] ring-[#C7B089]",
         mobileRibbon: "bg-gradient-to-b from-[#1D6B4A] to-[#0E422C]",
-        pageBox: { top: "9.2%", right: "13.0%", bottom: "18.2%", left: "12.4%" },
+        pageBox: { top: "9.0%", right: "12.2%", bottom: "18.0%", left: "11.8%" },
         flipPaperBg: "#E6D2A8",
         darkFlipPaperBg: "#1F232B",
         ornateCorners: true,
@@ -37,11 +35,9 @@ const BOOK_WORLDS = {
         darkImage: "/books/life-improvement-dark.jpg",
         alt: "Open sage-linen hardcover book resting on a sunlit Nordic oak desk",
         stageBg: "bg-[#2C241B]",
-        aspect: 1142 / 642,
         mobileCard: "border-l-[#476150] bg-[#FAF7F0] text-[#1E2B23] ring-[#D4CFC2]",
         mobileRibbon: "bg-gradient-to-b from-[#B65E3D] to-[#8C4327]",
-        // Tightly calibrated for cropped 1142x642 full-viewport frame (~77.8% width inside sheets)
-        pageBox: { top: "6.8%", right: "11.4%", bottom: "11.2%", left: "10.8%" },
+        pageBox: { top: "6.6%", right: "11.0%", bottom: "11.0%", left: "10.4%" },
         flipPaperBg: "#F3EFE5",
         darkFlipPaperBg: "#1F232B",
         ornateCorners: false,
@@ -51,10 +47,9 @@ const BOOK_WORLDS = {
         darkImage: "/books/modern-minimal-dark.jpg",
         alt: "Open matte charcoal cloth book resting on a cool slate studio desk",
         stageBg: "bg-[#22272C]",
-        aspect: 1142 / 642,
         mobileCard: "border-l-[#333840] bg-[#F5F4EE] text-[#20252A] ring-[#D4D6D2]",
         mobileRibbon: "bg-gradient-to-b from-[#64748B] to-[#475569]",
-        pageBox: { top: "6.8%", right: "11.4%", bottom: "11.2%", left: "10.8%" },
+        pageBox: { top: "6.6%", right: "11.0%", bottom: "11.0%", left: "10.4%" },
         flipPaperBg: "#F1EFE6",
         darkFlipPaperBg: "#1F232B",
         ornateCorners: false,
@@ -66,6 +61,7 @@ function OrnateCornerClasp({ positionClass }) {
         <svg
             aria-hidden="true"
             viewBox="0 0 40 40"
+            preserveAspectRatio="none"
             className={`pointer-events-none absolute w-[4.0%] h-[6.8%] text-[#D4AF37] drop-shadow-[0_1px_2px_rgba(0,0,0,0.65)] z-20 ${positionClass}`}
             fill="none"
         >
@@ -643,8 +639,8 @@ export default function ReaderBookSpread({
                 style={
                     isRealDeskSpread
                         ? {
-                              width: `min(100vw, calc((100vh - 66px) * ${world.aspect}))`,
-                              height: `min(calc(100vh - 66px), calc(100vw / ${world.aspect}))`,
+                              width: "100%",
+                              height: "min(calc(100vh - 66px), calc(100vw / 1.48))",
                           }
                         : undefined
                 }

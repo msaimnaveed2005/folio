@@ -214,6 +214,7 @@ export default function ReaderPage() {
     const [tocOpen, setTocOpen] = useState(false);
     const [menuOpen, setMenuOpen] = useState(false);
     const [musicOpen, setMusicOpen] = useState(false);
+    const [isFullscreen, setIsFullscreen] = useState(false);
     const [prefs, setPrefs] = useState(loadSavedPrefs);
     const [openAtEnd, setOpenAtEnd] = useState(false);
 
@@ -561,7 +562,27 @@ export default function ReaderPage() {
         }
     }
 
-    // 4. Keyboard arrow navigation between chapters
+    // 4. Keyboard arrow navigation between chapters + fullscreen state sync
+    useEffect(() => {
+        function syncFullscreen() {
+            setIsFullscreen(Boolean(document.fullscreenElement));
+        }
+        document.addEventListener("fullscreenchange", syncFullscreen);
+        return () => document.removeEventListener("fullscreenchange", syncFullscreen);
+    }, []);
+
+    async function handleToggleFullscreen() {
+        try {
+            if (!document.fullscreenElement) {
+                await document.documentElement.requestFullscreen();
+            } else {
+                await document.exitFullscreen();
+            }
+        } catch {
+            // Ignore browser fullscreen blocks
+        }
+    }
+
     useEffect(() => {
         function handleKeyDown(e) {
             if (isBookMode || tocOpen || menuOpen || musicOpen) return;
@@ -605,7 +626,11 @@ export default function ReaderPage() {
         >
             {/* Top Reader Bar */}
             <header className={`sticky top-0 z-30 border-b ${themeStyles.surface} ${themeStyles.border}`}>
-                <div className="mx-auto flex max-w-4xl items-center justify-between gap-3 px-4 py-2.5 font-sans">
+                <div
+                    className={`mx-auto flex items-center justify-between gap-3 py-2.5 font-sans ${
+                        isBookMode ? "max-w-full px-4 sm:px-6" : "max-w-4xl px-4"
+                    }`}
+                >
                     <div className="flex items-center gap-3 min-w-0">
                         <Link
                             to="/"
@@ -666,6 +691,20 @@ export default function ReaderPage() {
                         >
                             <span aria-hidden="true">♪</span>
                             <span className="hidden sm:inline">{isPlaying ? "Playing" : "Music"}</span>
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={handleToggleFullscreen}
+                            aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+                            title={isFullscreen ? "Exit fullscreen" : "Fullscreen reading"}
+                            className={`hidden sm:inline-flex min-h-11 min-w-11 items-center justify-center rounded-control border px-2.5 text-sm transition cursor-pointer ${
+                                isFullscreen
+                                    ? themeStyles.activeChip
+                                    : `${themeStyles.hoverItem} ${themeStyles.border}`
+                            }`}
+                        >
+                            {isFullscreen ? "⤫" : "⛶"}
                         </button>
                     </div>
                 </div>

@@ -1,6 +1,8 @@
 import fs from "fs";
+import annotationModel from "../models/annotation.model.js";
 import bookModel from "../models/book.model.js";
 import chapterModel from "../models/chapter.model.js";
+import progressModel from "../models/progress.model.js";
 import { extractEpubImage, parseEpubFile } from "../services/epub.service.js";
 
 /**
@@ -93,7 +95,8 @@ export async function getUserBooks(req, res) {
 }
 
 /**
- * Fetch a single book's details along with its table of contents.
+ * Fetch a single book's details along with its table of contents
+ * (or full chapter HTML when ?includeContent=true for instant whole-book caching).
  */
 export async function getBookById(req, res) {
     try {
@@ -106,10 +109,14 @@ export async function getBookById(req, res) {
             return res.status(404).json({ message: "Book not found" });
         }
 
-        // Only select summary fields for the Table of Contents, omit massive htmlContent
+        const includeContent = req.query.includeContent === "true";
+        const projection = includeContent
+            ? "chapterIndex title wordCount unitCount htmlContent"
+            : "chapterIndex title wordCount unitCount";
+
         const chapters = await chapterModel
             .find({ bookId: book._id })
-            .select("chapterIndex title wordCount unitCount")
+            .select(projection)
             .sort({ chapterIndex: 1 });
 
         return res.status(200).json({
@@ -173,8 +180,12 @@ export async function deleteBook(req, res) {
             return res.status(404).json({ message: "Book not found" });
         }
 
-        // 1. Delete all chapter documents
-        await chapterModel.deleteMany({ bookId: book._id });
+        // 1. Delete associated chapters, progress, and annotations
+        await Promise.all([
+            chapterModel.deleteMany({ bookId: book._id }),
+            progressModel.deleteMany({ bookId: book._id, userId: req.user.id }),
+            annotationModel.deleteMany({ bookId: book._id, userId: req.user.id }),
+        ]);
 
         // 2. Delete physical file from disk
         if (book.filePath && fs.existsSync(book.filePath)) {

@@ -221,33 +221,49 @@
 }
 
 .animate-book-flip-next {
-  animation: book-flip-next 0.52s cubic-bezier(0.32, 0.08, 0.24, 1) forwards;
+  animation: book-flip-next 0.56s cubic-bezier(0.25, 0.78, 0.25, 1) forwards;
 }
 
 .animate-book-flip-prev {
-  animation: book-flip-prev 0.52s cubic-bezier(0.32, 0.08, 0.24, 1) forwards;
+  animation: book-flip-prev 0.56s cubic-bezier(0.25, 0.78, 0.25, 1) forwards;
 }
 
-
-/* Hanging bookmark ribbon tail & realistic flip shadow sweep */
-.bookmark-ribbon {
-  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%);
-}
-
-@keyframes book-shadow-sweep {
+/* Natural room-light shading on turning sheet & directional reveal shadow */
+@keyframes book-leaf-shade {
   0% {
-    opacity: 0;
+    opacity: 0.02;
   }
   45% {
-    opacity: 0.45;
+    opacity: 0.22;
+  }
+  100% {
+    opacity: 0.02;
+  }
+}
+
+@keyframes book-under-shadow {
+  0% {
+    opacity: 0.28;
+  }
+  55% {
+    opacity: 0.12;
   }
   100% {
     opacity: 0;
   }
 }
 
-.animate-book-shadow-sweep {
-  animation: book-shadow-sweep 0.52s cubic-bezier(0.32, 0.08, 0.24, 1) forwards;
+.animate-book-leaf-shade {
+  animation: book-leaf-shade 0.56s cubic-bezier(0.25, 0.78, 0.25, 1) forwards;
+}
+
+.animate-book-under-shadow {
+  animation: book-under-shadow 0.56s cubic-bezier(0.25, 0.78, 0.25, 1) forwards;
+}
+
+/* Hanging bookmark ribbon tail */
+.bookmark-ribbon {
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%);
 }
 
 

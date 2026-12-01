@@ -68,9 +68,17 @@ export async function createAnnotation(req, res) {
 
         const chosenColor = VALID_COLORS.has(color) ? color : "yellow";
 
-        const [book, chapter] = await Promise.all([
-            bookModel.findOne({ _id: bookId, userId: req.user.id }),
-            chapterModel.findOne({ _id: chapterId, bookId }),
+        const [book, chapter, existingBookmark] = await Promise.all([
+            bookModel.findOne({ _id: bookId, userId: req.user.id }).select("_id").lean(),
+            chapterModel.findOne({ _id: chapterId, bookId }).select("chapterIndex title").lean(),
+            type === "bookmark"
+                ? annotationModel.findOne({
+                      userId: req.user.id,
+                      bookId,
+                      chapterId,
+                      type: "bookmark",
+                  })
+                : Promise.resolve(null),
         ]);
 
         if (!book || !chapter) {
@@ -79,16 +87,10 @@ export async function createAnnotation(req, res) {
 
         // Keep at most one bookmark per chapter per user
         if (type === "bookmark") {
-            const existing = await annotationModel.findOne({
-                userId: req.user.id,
-                bookId,
-                chapterId,
-                type: "bookmark",
-            });
-            if (existing) {
+            if (existingBookmark) {
                 return res.status(200).json({
                     message: "Chapter is already bookmarked",
-                    annotation: existing,
+                    annotation: existingBookmark,
                 });
             }
         } else if (!selectedText?.trim() && !noteContent?.trim()) {

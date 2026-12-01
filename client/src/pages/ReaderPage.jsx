@@ -245,6 +245,7 @@ export default function ReaderPage() {
     const [musicError, setMusicError] = useState("");
 
     const chapterCacheRef = useRef(new Map());
+    const bookmarkPendingRef = useRef(false);
     const ambientEngineRef = useRef(null);
     const audioElRef = useRef(null);
     const blobCacheRef = useRef(new Map());
@@ -266,7 +267,7 @@ export default function ReaderPage() {
             : 0;
 
     const chapterAnnotations = useMemo(
-        () => annotations.filter((a) => a.chapterId === chapter?._id),
+        () => annotations.filter((a) => a.chapterId === chapter?._id && a.type !== "bookmark"),
         [annotations, chapter?._id]
     );
 
@@ -723,6 +724,7 @@ export default function ReaderPage() {
     }
 
     async function handleDeleteAnnotation(annotationId) {
+        if (!annotationId || String(annotationId).startsWith("temp-")) return;
         setSavingAnnotation(true);
         try {
             await deleteAnnotation(annotationId, accessToken);
@@ -744,29 +746,60 @@ export default function ReaderPage() {
     }
 
     async function handleToggleChapterBookmark() {
-        if (!activeChapterId) return;
+        if (!activeChapterId || bookmarkPendingRef.current) return;
+        bookmarkPendingRef.current = true;
+
+        const existing = activeChapterBookmark;
+        const targetChapterId = activeChapterId;
+
+        if (existing) {
+            // 0ms optimistic removal with clean rollback on failure
+            setAnnotations((prev) => prev.filter((a) => a._id !== existing._id));
+            try {
+                await deleteAnnotation(existing._id, accessToken);
+            } catch (err) {
+                setAnnotations((prev) => [...prev, existing]);
+                setError(err.message || "Failed to remove bookmark");
+            } finally {
+                bookmarkPendingRef.current = false;
+            }
+            return;
+        }
+
+        const tempId = `temp-bm-${targetChapterId}-${Date.now()}`;
+        const optimisticBookmark = {
+            _id: tempId,
+            bookId,
+            chapterId: targetChapterId,
+            chapterIndex: chapter?.chapterIndex ?? Math.max(0, activeIndex),
+            chapterTitle: chapter?.title || "",
+            type: "bookmark",
+            selectedText: chapter?.title || "",
+            createdAt: new Date().toISOString(),
+        };
+
+        // 0ms optimistic pin with seamless swap to server record
+        setAnnotations((prev) => [...prev, optimisticBookmark]);
         try {
-            if (activeChapterBookmark) {
-                await deleteAnnotation(activeChapterBookmark._id, accessToken);
+            const data = await createAnnotation(
+                bookId,
+                {
+                    chapterId: targetChapterId,
+                    type: "bookmark",
+                    selectedText: chapter?.title || "",
+                },
+                accessToken
+            );
+            if (data.annotation) {
                 setAnnotations((prev) =>
-                    prev.filter((a) => a._id !== activeChapterBookmark._id)
+                    prev.map((a) => (a._id === tempId ? data.annotation : a))
                 );
-            } else {
-                const data = await createAnnotation(
-                    bookId,
-                    {
-                        chapterId: activeChapterId,
-                        type: "bookmark",
-                        selectedText: chapter?.title || "",
-                    },
-                    accessToken
-                );
-                if (data.annotation) {
-                    setAnnotations((prev) => [...prev, data.annotation]);
-                }
             }
         } catch (err) {
-            setError(err.message || "Failed to update bookmark");
+            setAnnotations((prev) => prev.filter((a) => a._id !== tempId));
+            setError(err.message || "Failed to save bookmark");
+        } finally {
+            bookmarkPendingRef.current = false;
         }
     }
 

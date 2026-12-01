@@ -111,6 +111,8 @@ function ChapterTrack({
     fontSize,
     isRealDeskSpread,
     themeStyles,
+    onPassageMouseUp,
+    onPassageClick,
 }) {
     const effectiveFontSize = isRealDeskSpread
         ? Math.max(12, Math.round(fontSize * 0.8 * 10) / 10)
@@ -163,7 +165,11 @@ function ChapterTrack({
             )}
 
             <div
-                className={`reader-prose ${isRealDeskSpread ? "reader-book-prose" : ""}`}
+                onMouseUp={onPassageMouseUp}
+                onClick={onPassageClick}
+                className={`reader-prose ${isRealDeskSpread ? "reader-book-prose" : ""} ${
+                    themeStyles.isDark ? "folio-hl-dark" : ""
+                }`}
                 style={{ fontSize: `${effectiveFontSize}px` }}
                 dangerouslySetInnerHTML={{ __html: chapter.htmlContent }}
             />
@@ -187,6 +193,10 @@ export default function ReaderBookSpread({
     onClearInitialAtEnd,
     menuOpen,
     tocOpen,
+    onPassageMouseUp,
+    onPassageClick,
+    focusAnnotationId,
+    onFocusAnnotationHandled,
 }) {
     const viewportRef = useRef(null);
     const contentRef = useRef(null);
@@ -319,6 +329,40 @@ export default function ReaderBookSpread({
         return () => clearTimeout(timer);
     }, [flip]);
 
+    // Jump directly to the spread containing a target annotation <mark>
+    useEffect(() => {
+        if (!focusAnnotationId || !contentRef.current || layout.viewportWidth <= 0) return;
+
+        const rafId = requestAnimationFrame(() => {
+            const content = contentRef.current;
+            if (!content) return;
+            const safeId = CSS.escape(focusAnnotationId);
+            const mark = content.querySelector(`mark[data-annotation-id="${safeId}"]`);
+            if (!mark) {
+                onFocusAnnotationHandled?.();
+                return;
+            }
+            const strideVal = layout.viewportWidth + layout.gap;
+            const rawLeft = mark.getBoundingClientRect().left - content.getBoundingClientRect().left;
+            const targetSpread = Math.min(
+                layout.totalSpreads - 1,
+                Math.max(0, Math.floor(Math.max(0, rawLeft + 2) / strideVal))
+            );
+            setFlip(null);
+            setSpreadIndex(targetSpread);
+            onFocusAnnotationHandled?.();
+        });
+
+        return () => cancelAnimationFrame(rafId);
+    }, [
+        focusAnnotationId,
+        layout.viewportWidth,
+        layout.gap,
+        layout.totalSpreads,
+        chapter._id,
+        onFocusAnnotationHandled,
+    ]);
+
     const isTwoPage = layout.columns === 2;
     const isDesktop = layout.isDesktop;
     const isRealDeskSpread = !isFramed && isDesktop;
@@ -383,6 +427,8 @@ export default function ReaderBookSpread({
         fontSize,
         isRealDeskSpread,
         themeStyles,
+        onPassageMouseUp,
+        onPassageClick,
     };
 
     const readingBody = (

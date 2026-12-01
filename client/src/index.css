@@ -249,3 +249,55 @@
 .animate-book-shadow-sweep {
   animation: book-shadow-sweep 0.52s cubic-bezier(0.32, 0.08, 0.24, 1) forwards;
 }
+
+
+/* Translucent Passage Highlights & Active Annotation Outlines */
+.folio-hl {
+  color: inherit !important;
+  border-radius: 3px;
+  padding: 0.05em 0;
+  cursor: pointer;
+  transition: background-color 150ms ease, outline-color 150ms ease;
+}
+
+.folio-hl-yellow {
+  background-color: rgba(244, 217, 107, 0.44);
+  border-bottom: 2px solid rgba(212, 174, 42, 0.9);
+}
+
+.folio-hl-mint {
+  background-color: rgba(184, 220, 196, 0.48);
+  border-bottom: 2px solid rgba(92, 166, 120, 0.85);
+}
+
+.folio-hl-blue {
+  background-color: rgba(184, 213, 243, 0.48);
+  border-bottom: 2px solid rgba(94, 152, 214, 0.85);
+}
+
+.folio-hl-pink {
+  background-color: rgba(235, 192, 206, 0.48);
+  border-bottom: 2px solid rgba(202, 118, 146, 0.85);
+}
+
+.folio-hl-dark .folio-hl-yellow { background-color: rgba(244, 217, 107, 0.22); }
+.folio-hl-dark .folio-hl-mint   { background-color: rgba(184, 220, 196, 0.22); }
+.folio-hl-dark .folio-hl-blue   { background-color: rgba(184, 213, 243, 0.22); }
+.folio-hl-dark .folio-hl-pink   { background-color: rgba(235, 192, 206, 0.22); }
+
+.folio-hl[data-has-note="true"] {
+  border-bottom-style: dashed;
+}
+
+.folio-hl-active {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+
+@media (forced-colors: active) {
+  .folio-hl {
+    background-color: Mark !important;
+    color: MarkText !important;
+    forced-color-adjust: auto;
+  }
+}

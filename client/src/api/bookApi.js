@@ -57,10 +57,12 @@ export function fetchUserBooks(token) {
 }
 
 /**
- * Fetch details for a specific book including its table of contents.
+ * Fetch details for a specific book including its table of contents
+ * (optionally including all chapter HTML for background whole-book caching).
  */
-export function fetchBookDetails(bookId, token) {
-    return request(`/${bookId}`, {
+export function fetchBookDetails(bookId, token, { includeContent = false } = {}) {
+    const query = includeContent ? "?includeContent=true" : "";
+    return request(`/${bookId}${query}`, {
         method: "GET",
         token,
     });

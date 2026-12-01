@@ -1,5 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import {
+    createAnnotation,
+    deleteAnnotation,
+    fetchBookAnnotations,
+    updateAnnotation,
+} from "../api/annotationApi";
 import { fetchBookDetails, fetchChapterContent } from "../api/bookApi";
 import {
     deleteTrackById,
@@ -11,9 +17,12 @@ import { fetchReadingProgress, saveReadingProgress } from "../api/progressApi";
 import ReaderAppearanceMenu from "../components/ReaderAppearanceMenu";
 import ReaderBookSpread from "../components/ReaderBookSpread";
 import ReaderMusicMenu from "../components/ReaderMusicMenu";
+import ReaderNotesDrawer from "../components/ReaderNotesDrawer";
+import ReaderSelectionMenu from "../components/ReaderSelectionMenu";
 import ReaderTocDrawer from "../components/ReaderTocDrawer";
 import { useAuth } from "../context/AuthContext";
 import { createAmbientEngine } from "../utils/ambientAudio";
+import { applyHighlightsToHtml, captureSelectionAnchor } from "../utils/textAnchor";
 
 const READER_THEMES = {
     light: {
@@ -214,9 +223,17 @@ export default function ReaderPage() {
     const [tocOpen, setTocOpen] = useState(false);
     const [menuOpen, setMenuOpen] = useState(false);
     const [musicOpen, setMusicOpen] = useState(false);
+    const [notesOpen, setNotesOpen] = useState(false);
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [prefs, setPrefs] = useState(loadSavedPrefs);
     const [openAtEnd, setOpenAtEnd] = useState(false);
+
+    // Annotations, highlights, notes & bookmarks state
+    const [annotations, setAnnotations] = useState([]);
+    const [selectionTarget, setSelectionTarget] = useState(null);
+    const [activeHighlightId, setActiveHighlightId] = useState(null);
+    const [pendingFocusId, setPendingFocusId] = useState(null);
+    const [savingAnnotation, setSavingAnnotation] = useState(false);
 
     // Persistent reading music state (never autoplays on mount)
     const [musicSource, setMusicSource] = useState({ kind: "preset", id: "soft-rain" });
@@ -227,6 +244,7 @@ export default function ReaderPage() {
     const [uploadingTrack, setUploadingTrack] = useState(false);
     const [musicError, setMusicError] = useState("");
 
+    const chapterCacheRef = useRef(new Map());
     const ambientEngineRef = useRef(null);
     const audioElRef = useRef(null);
     const blobCacheRef = useRef(new Map());
@@ -247,6 +265,36 @@ export default function ReaderPage() {
             ? Math.round(((activeIndex + 1) / chapters.length) * 100)
             : 0;
 
+    const chapterAnnotations = useMemo(
+        () => annotations.filter((a) => a.chapterId === chapter?._id),
+        [annotations, chapter?._id]
+    );
+
+    const { html: annotatedHtml, unplacedIds } = useMemo(
+        () =>
+            applyHighlightsToHtml(
+                chapter?.htmlContent || "",
+                chapterAnnotations,
+                activeHighlightId
+            ),
+        [chapter?.htmlContent, chapterAnnotations, activeHighlightId]
+    );
+
+    const annotatedChapter = useMemo(
+        () => (chapter ? { ...chapter, htmlContent: annotatedHtml } : null),
+        [chapter, annotatedHtml]
+    );
+
+    const activeChapterBookmark = useMemo(
+        () => annotations.find((a) => a.type === "bookmark" && a.chapterId === activeChapterId) || null,
+        [annotations, activeChapterId]
+    );
+
+    const noteCount = useMemo(
+        () => annotations.filter((a) => a.type !== "bookmark").length,
+        [annotations]
+    );
+
     function updatePrefs(patch) {
         setPrefs((prev) => {
             const next = { ...prev, ...patch };
@@ -256,40 +304,51 @@ export default function ReaderPage() {
     }
 
     const clearInitialAtEnd = useCallback(() => setOpenAtEnd(false), []);
+    const clearPendingFocus = useCallback(() => setPendingFocusId(null), []);
+
+    const switchToChapter = useCallback((chapterId, atEnd = false) => {
+        if (!chapterId) return;
+        setSelectionTarget(null);
+        setOpenAtEnd(atEnd);
+        const cached = chapterCacheRef.current.get(chapterId);
+        if (cached) {
+            setChapter(cached);
+            setLoadingChapter(false);
+        } else {
+            setLoadingChapter(true);
+        }
+        setActiveChapterId(chapterId);
+    }, []);
 
     const handlePrevChapter = useCallback(() => {
         if (prevChapter) {
-            setOpenAtEnd(true);
-            setLoadingChapter(true);
-            setActiveChapterId(prevChapter._id);
+            switchToChapter(prevChapter._id, true);
         }
-    }, [prevChapter]);
+    }, [prevChapter, switchToChapter]);
 
     const handleNextChapter = useCallback(() => {
         if (nextChapter) {
-            setOpenAtEnd(false);
-            setLoadingChapter(true);
-            setActiveChapterId(nextChapter._id);
+            switchToChapter(nextChapter._id, false);
         }
-    }, [nextChapter]);
+    }, [nextChapter, switchToChapter]);
 
     function selectChapter(chapterId) {
         if (!chapterId || chapterId === activeChapterId) return;
-        setOpenAtEnd(false);
-        setLoadingChapter(true);
-        setActiveChapterId(chapterId);
+        switchToChapter(chapterId, false);
     }
 
-    // 1. Load book metadata, table of contents, and last saved reading position
+    // 1. Load book metadata, TOC, saved progress, and annotations; preload whole book in background
     useEffect(() => {
         let cancelled = false;
+        chapterCacheRef.current.clear();
 
         async function loadBookAndProgress() {
             if (!accessToken || !bookId) return;
             try {
-                const [bookData, progressData] = await Promise.all([
+                const [bookData, progressData, annotationsData] = await Promise.all([
                     fetchBookDetails(bookId, accessToken),
                     fetchReadingProgress(bookId, accessToken).catch(() => ({ progress: null })),
+                    fetchBookAnnotations(bookId, accessToken).catch(() => ({ annotations: [] })),
                 ]);
 
                 if (cancelled) return;
@@ -297,6 +356,7 @@ export default function ReaderPage() {
                 const toc = bookData.chapters || [];
                 setBook(bookData.book);
                 setChapters(toc);
+                setAnnotations(annotationsData.annotations || []);
 
                 const savedId = progressData.progress?.currentChapterId;
                 const hasSaved = toc.some((c) => c._id === savedId);
@@ -306,6 +366,21 @@ export default function ReaderPage() {
                 if (!startId) {
                     setLoadingChapter(false);
                 }
+
+                // Background whole-book fetch so subsequent chapter turns & jumps happen in 0 ms
+                fetchBookDetails(bookId, accessToken, { includeContent: true })
+                    .then((fullData) => {
+                        if (cancelled) return;
+                        (fullData.chapters || []).forEach((ch) => {
+                            if (ch.htmlContent && !chapterCacheRef.current.has(ch._id)) {
+                                chapterCacheRef.current.set(ch._id, {
+                                    ...ch,
+                                    htmlContent: resolveChapterImages(ch.htmlContent, bookId),
+                                });
+                            }
+                        });
+                    })
+                    .catch(() => {});
             } catch (err) {
                 if (!cancelled) {
                     setError(err.message || "Failed to load book");
@@ -324,23 +399,30 @@ export default function ReaderPage() {
         };
     }, [bookId, accessToken]);
 
-    // 2. Load active chapter HTML and persist progress whenever activeChapterId changes
+    // 2. Load active chapter HTML (serving instantly from cache when available) and save progress
     useEffect(() => {
         let cancelled = false;
 
         async function loadChapter() {
             if (!accessToken || !bookId || !activeChapterId) return;
             try {
-                const data = await fetchChapterContent(bookId, activeChapterId, accessToken);
-                if (cancelled) return;
+                let resolved = chapterCacheRef.current.get(activeChapterId);
+                if (!resolved) {
+                    const data = await fetchChapterContent(bookId, activeChapterId, accessToken);
+                    if (cancelled) return;
+                    resolved = {
+                        ...data.chapter,
+                        htmlContent: resolveChapterImages(data.chapter.htmlContent, bookId),
+                    };
+                    chapterCacheRef.current.set(activeChapterId, resolved);
+                } else {
+                    await Promise.resolve();
+                    if (cancelled) return;
+                }
 
-                setChapter({
-                    ...data.chapter,
-                    htmlContent: resolveChapterImages(data.chapter.htmlContent, bookId),
-                });
+                setChapter(resolved);
                 window.scrollTo({ top: 0, behavior: "smooth" });
 
-                // Compute cumulative reading units up to this chapter and save progress
                 const idx = chapters.findIndex((c) => c._id === activeChapterId);
                 const cumulativeUnits = chapters
                     .slice(0, Math.max(0, idx + 1))
@@ -354,12 +436,12 @@ export default function ReaderPage() {
                     bookId,
                     {
                         chapterId: activeChapterId,
-                        chapterIndex: data.chapter.chapterIndex,
+                        chapterIndex: resolved.chapterIndex,
                         unit: cumulativeUnits,
                         completionPercentage: pct,
                     },
                     accessToken
-                ).catch(() => { });
+                ).catch(() => {});
             } catch (err) {
                 if (!cancelled) {
                     setError(err.message || "Failed to load chapter");
@@ -562,7 +644,165 @@ export default function ReaderPage() {
         }
     }
 
-    // 4. Keyboard arrow navigation between chapters + fullscreen state sync
+    // 4. Annotation capture, click editing, bookmark toggle & scroll jump
+    function handlePassageMouseUp(e) {
+        const proseEl = e.currentTarget;
+        const sel = window.getSelection();
+        const captured = captureSelectionAnchor(proseEl, sel);
+        if (captured) {
+            setActiveHighlightId(null);
+            setSelectionTarget({ mode: "create", ...captured });
+        }
+    }
+
+    function handlePassageClick(e) {
+        const sel = window.getSelection();
+        if (sel && !sel.isCollapsed && sel.toString().trim()) return;
+
+        const mark = e.target.closest("mark[data-annotation-id]");
+        if (!mark) return;
+
+        const match = annotations.find((a) => a._id === mark.dataset.annotationId);
+        if (!match) return;
+
+        setActiveHighlightId(match._id);
+        setSelectionTarget({
+            mode: "edit",
+            annotation: match,
+            rect: mark.getBoundingClientRect(),
+        });
+    }
+
+    async function handleCreateHighlight({ color, noteContent }) {
+        if (!selectionTarget || selectionTarget.mode !== "create" || !activeChapterId) return;
+        setSavingAnnotation(true);
+        try {
+            const type = noteContent ? "note" : "highlight";
+            const data = await createAnnotation(
+                bookId,
+                {
+                    chapterId: activeChapterId,
+                    type,
+                    color,
+                    selectedText: selectionTarget.selectedText,
+                    noteContent,
+                    anchor: selectionTarget.anchor,
+                },
+                accessToken
+            );
+            if (data.annotation) {
+                setAnnotations((prev) => [...prev, data.annotation]);
+                setActiveHighlightId(data.annotation._id);
+            }
+            window.getSelection()?.removeAllRanges();
+            setSelectionTarget(null);
+        } catch (err) {
+            setError(err.message || "Failed to save highlight");
+        } finally {
+            setSavingAnnotation(false);
+        }
+    }
+
+    async function handleUpdateAnnotation(annotationId, patch) {
+        setSavingAnnotation(true);
+        try {
+            const data = await updateAnnotation(annotationId, patch, accessToken);
+            if (data.annotation) {
+                setAnnotations((prev) =>
+                    prev.map((a) => (a._id === annotationId ? data.annotation : a))
+                );
+            }
+            if (patch.noteContent !== undefined) {
+                setSelectionTarget(null);
+            }
+        } catch (err) {
+            setError(err.message || "Failed to update annotation");
+        } finally {
+            setSavingAnnotation(false);
+        }
+    }
+
+    async function handleDeleteAnnotation(annotationId) {
+        setSavingAnnotation(true);
+        try {
+            await deleteAnnotation(annotationId, accessToken);
+            setAnnotations((prev) => prev.filter((a) => a._id !== annotationId));
+            if (activeHighlightId === annotationId) {
+                setActiveHighlightId(null);
+            }
+            if (
+                selectionTarget?.mode === "edit" &&
+                selectionTarget.annotation._id === annotationId
+            ) {
+                setSelectionTarget(null);
+            }
+        } catch (err) {
+            setError(err.message || "Failed to delete annotation");
+        } finally {
+            setSavingAnnotation(false);
+        }
+    }
+
+    async function handleToggleChapterBookmark() {
+        if (!activeChapterId) return;
+        try {
+            if (activeChapterBookmark) {
+                await deleteAnnotation(activeChapterBookmark._id, accessToken);
+                setAnnotations((prev) =>
+                    prev.filter((a) => a._id !== activeChapterBookmark._id)
+                );
+            } else {
+                const data = await createAnnotation(
+                    bookId,
+                    {
+                        chapterId: activeChapterId,
+                        type: "bookmark",
+                        selectedText: chapter?.title || "",
+                    },
+                    accessToken
+                );
+                if (data.annotation) {
+                    setAnnotations((prev) => [...prev, data.annotation]);
+                }
+            }
+        } catch (err) {
+            setError(err.message || "Failed to update bookmark");
+        }
+    }
+
+    function handleJumpToAnnotation(ann) {
+        if (!ann) return;
+        if (ann.type === "bookmark") {
+            setActiveHighlightId(null);
+            setPendingFocusId(null);
+            if (ann.chapterId !== activeChapterId) {
+                switchToChapter(ann.chapterId, false);
+            }
+            return;
+        }
+        setActiveHighlightId(ann._id);
+        setPendingFocusId(ann._id);
+        if (ann.chapterId !== activeChapterId) {
+            switchToChapter(ann.chapterId, false);
+        }
+    }
+
+    useEffect(() => {
+        if (isBookMode || loadingChapter || !pendingFocusId) return;
+
+        const rafId = requestAnimationFrame(() => {
+            const safeId = CSS.escape(pendingFocusId);
+            const mark = document.querySelector(`mark[data-annotation-id="${safeId}"]`);
+            if (mark) {
+                mark.scrollIntoView({ behavior: "smooth", block: "center" });
+            }
+            setPendingFocusId(null);
+        });
+
+        return () => cancelAnimationFrame(rafId);
+    }, [isBookMode, loadingChapter, pendingFocusId, chapter?._id]);
+
+    // 5. Keyboard arrow navigation between chapters + fullscreen state sync
     useEffect(() => {
         function syncFullscreen() {
             setIsFullscreen(Boolean(document.fullscreenElement));
@@ -585,7 +825,16 @@ export default function ReaderPage() {
 
     useEffect(() => {
         function handleKeyDown(e) {
-            if (isBookMode || tocOpen || menuOpen || musicOpen) return;
+            if (
+                isBookMode ||
+                tocOpen ||
+                menuOpen ||
+                musicOpen ||
+                notesOpen ||
+                Boolean(selectionTarget)
+            ) {
+                return;
+            }
             if (e.key === "ArrowLeft" && prevChapter) {
                 selectChapter(prevChapter._id);
             } else if (e.key === "ArrowRight" && nextChapter) {
@@ -596,7 +845,17 @@ export default function ReaderPage() {
         window.addEventListener("keydown", handleKeyDown);
         return () => window.removeEventListener("keydown", handleKeyDown);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [isBookMode, prevChapter, nextChapter, tocOpen, menuOpen, musicOpen, activeChapterId]);
+    }, [
+        isBookMode,
+        prevChapter,
+        nextChapter,
+        tocOpen,
+        menuOpen,
+        musicOpen,
+        notesOpen,
+        selectionTarget,
+        activeChapterId,
+    ]);
 
     if (loadingBook) {
         return (
@@ -655,11 +914,53 @@ export default function ReaderPage() {
                             onClick={() => {
                                 setMenuOpen(false);
                                 setMusicOpen(false);
+                                setNotesOpen(false);
                                 setTocOpen(true);
                             }}
-                            className={`min-h-11 rounded-control border px-3.5 text-sm font-medium transition ${themeStyles.hoverItem} ${themeStyles.border}`}
+                            className={`min-h-11 rounded-control border px-3.5 text-sm font-medium transition cursor-pointer ${themeStyles.hoverItem} ${themeStyles.border}`}
                         >
                             Contents
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={handleToggleChapterBookmark}
+                            aria-label={
+                                activeChapterBookmark
+                                    ? "Remove bookmark from this chapter"
+                                    : "Bookmark this chapter"
+                            }
+                            title={
+                                activeChapterBookmark ? "Bookmarked" : "Bookmark chapter"
+                            }
+                            className={`min-h-11 rounded-control border px-3 text-sm font-medium transition cursor-pointer ${
+                                activeChapterBookmark
+                                    ? themeStyles.activeChip
+                                    : `${themeStyles.hoverItem} ${themeStyles.border}`
+                            }`}
+                        >
+                            <span aria-hidden="true">{activeChapterBookmark ? "★" : "☆"}</span>
+                            <span className="hidden md:inline ml-1">
+                                {activeChapterBookmark ? "Saved" : "Bookmark"}
+                            </span>
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setTocOpen(false);
+                                setMenuOpen(false);
+                                setMusicOpen(false);
+                                setNotesOpen((prev) => !prev);
+                            }}
+                            aria-label="Open highlights and notes notebook"
+                            className={`min-h-11 rounded-control border px-3 text-sm font-medium transition cursor-pointer ${
+                                notesOpen
+                                    ? themeStyles.activeChip
+                                    : `${themeStyles.hoverItem} ${themeStyles.border}`
+                            }`}
+                        >
+                            Notes{noteCount > 0 ? ` (${noteCount})` : ""}
                         </button>
 
                         <button
@@ -667,10 +968,11 @@ export default function ReaderPage() {
                             onClick={() => {
                                 setTocOpen(false);
                                 setMusicOpen(false);
+                                setNotesOpen(false);
                                 setMenuOpen((prev) => !prev);
                             }}
                             aria-label="Reader appearance settings"
-                            className={`min-h-11 min-w-11 rounded-control border px-3 text-sm font-serif font-semibold transition ${themeStyles.hoverItem} ${themeStyles.border}`}
+                            className={`min-h-11 min-w-11 rounded-control border px-3 text-sm font-serif font-semibold transition cursor-pointer ${themeStyles.hoverItem} ${themeStyles.border}`}
                         >
                             Aa
                         </button>
@@ -680,6 +982,7 @@ export default function ReaderPage() {
                             onClick={() => {
                                 setTocOpen(false);
                                 setMenuOpen(false);
+                                setNotesOpen(false);
                                 setMusicOpen((prev) => !prev);
                             }}
                             aria-label="Reading music settings"
@@ -750,15 +1053,15 @@ export default function ReaderPage() {
                 <div className="mx-auto max-w-[68ch] px-5 py-24 text-center">
                     <p className={`text-sm ${themeStyles.muted}`}>Loading chapter...</p>
                 </div>
-            ) : !chapter ? (
+            ) : !annotatedChapter ? (
                 <p className={`text-center py-24 ${themeStyles.muted}`}>
                     No readable chapters found in this book.
                 </p>
             ) : isBookMode ? (
                 <ReaderBookSpread
-                    key={chapter._id}
+                    key={annotatedChapter._id}
                     bookTitle={book?.title || ""}
-                    chapter={chapter}
+                    chapter={annotatedChapter}
                     fontSize={prefs.fontSize}
                     fontClass={fontClass}
                     themeStyles={themeStyles}
@@ -770,26 +1073,32 @@ export default function ReaderPage() {
                     onNextChapter={handleNextChapter}
                     initialAtEnd={openAtEnd}
                     onClearInitialAtEnd={clearInitialAtEnd}
-                    menuOpen={menuOpen || musicOpen}
+                    menuOpen={menuOpen || musicOpen || notesOpen || Boolean(selectionTarget)}
                     tocOpen={tocOpen}
+                    onPassageMouseUp={handlePassageMouseUp}
+                    onPassageClick={handlePassageClick}
+                    focusAnnotationId={pendingFocusId}
+                    onFocusAnnotationHandled={clearPendingFocus}
                 />
             ) : (
                 <main className="mx-auto max-w-[68ch] px-5 py-10 sm:py-14">
                     <article>
                         <header className={`mb-8 pb-6 border-b ${themeStyles.border}`}>
                             <p className={`text-xs font-sans font-semibold uppercase tracking-wider ${themeStyles.accentText}`}>
-                                Chapter {chapter.chapterIndex + 1} • {chapter.unitCount}{" "}
-                                {chapter.unitCount === 1 ? "unit" : "units"}
+                                Chapter {annotatedChapter.chapterIndex + 1} • {annotatedChapter.unitCount}{" "}
+                                {annotatedChapter.unitCount === 1 ? "unit" : "units"}
                             </p>
                             <h1 className="mt-2 text-2xl sm:text-3xl font-semibold leading-snug">
-                                {chapter.title}
+                                {annotatedChapter.title}
                             </h1>
                         </header>
 
                         <div
-                            className="reader-prose"
+                            onMouseUp={handlePassageMouseUp}
+                            onClick={handlePassageClick}
+                            className={`reader-prose ${themeStyles.isDark ? "folio-hl-dark" : ""}`}
                             style={{ fontSize: `${prefs.fontSize}px` }}
-                            dangerouslySetInnerHTML={{ __html: chapter.htmlContent }}
+                            dangerouslySetInnerHTML={{ __html: annotatedChapter.htmlContent }}
                         />
 
                         {/* Bottom Chapter Navigation */}
@@ -822,6 +1131,16 @@ export default function ReaderPage() {
                 </main>
             )}
 
+            <ReaderSelectionMenu
+                target={selectionTarget}
+                themeStyles={themeStyles}
+                saving={savingAnnotation}
+                onClose={() => setSelectionTarget(null)}
+                onCreateHighlight={handleCreateHighlight}
+                onUpdateAnnotation={handleUpdateAnnotation}
+                onDeleteAnnotation={handleDeleteAnnotation}
+            />
+
             <ReaderTocDrawer
                 isOpen={tocOpen}
                 onClose={() => setTocOpen(false)}
@@ -830,6 +1149,21 @@ export default function ReaderPage() {
                 activeChapterId={activeChapterId}
                 onSelectChapter={selectChapter}
                 themeStyles={themeStyles}
+            />
+
+            <ReaderNotesDrawer
+                isOpen={notesOpen}
+                onClose={() => setNotesOpen(false)}
+                bookTitle={book?.title || ""}
+                annotations={annotations}
+                activeChapterId={activeChapterId}
+                activeChapterBookmark={activeChapterBookmark}
+                unplacedIds={unplacedIds}
+                themeStyles={themeStyles}
+                onJumpToAnnotation={handleJumpToAnnotation}
+                onUpdateAnnotation={handleUpdateAnnotation}
+                onDeleteAnnotation={handleDeleteAnnotation}
+                onToggleChapterBookmark={handleToggleChapterBookmark}
             />
         </div>
     );

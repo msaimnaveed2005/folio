@@ -192,6 +192,7 @@ const DEFAULT_PREFS = {
     fontSize: 18,
     layout: "scroll",
     bookStyle: "classic",
+    pageTurnAnimation: true,
 };
 
 function loadSavedPrefs() {
@@ -266,12 +267,20 @@ export default function ReaderPage() {
     );
     const contentFontFamily = prefs.fontFamily === "original" ? originalFont : "inherit";
     const isBookMode = (prefs.layout || "scroll") === "spread";
+    const isBookModeRef = useRef(isBookMode);
+    useEffect(() => {
+        isBookModeRef.current = isBookMode;
+    }, [isBookMode]);
     const activeIndex = chapters.findIndex((c) => c._id === activeChapterId);
     const aiOpen = aiTarget?.bookId === bookId && aiTarget?.chapterId === activeChapterId;
     const prevChapter = activeIndex > 0 ? chapters[activeIndex - 1] : null;
     const nextChapter =
         activeIndex >= 0 && activeIndex < chapters.length - 1
             ? chapters[activeIndex + 1]
+            : null;
+    const afterNextChapter =
+        activeIndex >= 0 && activeIndex < chapters.length - 2
+            ? chapters[activeIndex + 2]
             : null;
 
     const completionPct =
@@ -345,6 +354,62 @@ export default function ReaderPage() {
             switchToChapter(nextChapter._id, false);
         }
     }, [nextChapter, switchToChapter]);
+
+    // Annotate a cached chapter for zero-flicker cross-chapter page curls
+    const annotateChapterRecord = useCallback(
+        (rawChapter) => {
+            if (!rawChapter) return null;
+            const list = annotations.filter(
+                (a) => a.chapterId === rawChapter._id && a.type !== "bookmark"
+            );
+            const { html } = applyHighlightsToHtml(
+                rawChapter.htmlContent || "",
+                list,
+                activeHighlightId
+            );
+            return { ...rawChapter, htmlContent: html };
+        },
+        [annotations, activeHighlightId]
+    );
+
+    const getCachedAnnotatedChapter = useCallback(
+        (chapterId) => {
+            if (!chapterId) return null;
+            const cached = chapterCacheRef.current.get(chapterId);
+            return cached ? annotateChapterRecord(cached) : null;
+        },
+        [annotateChapterRecord]
+    );
+
+    const prepareAnnotatedChapter = useCallback(
+        async (chapterId) => {
+            if (!chapterId) return null;
+            const existing = chapterCacheRef.current.get(chapterId);
+            if (existing) {
+                return annotateChapterRecord(existing);
+            }
+            const data = await fetchChapterContent(bookId, chapterId, accessToken);
+            const resolved = {
+                ...data.chapter,
+                htmlContent: resolveChapterImages(data.chapter.htmlContent, bookId),
+            };
+            chapterCacheRef.current.set(chapterId, resolved);
+            return annotateChapterRecord(resolved);
+        },
+        [bookId, accessToken, annotateChapterRecord]
+    );
+
+    const commitCrossChapterTurn = useCallback((chapterId) => {
+        if (!chapterId) return;
+        setSelectionTarget(null);
+        setOpenAtEnd(false);
+        const cached = chapterCacheRef.current.get(chapterId);
+        if (cached) {
+            setChapter(cached);
+            setLoadingChapter(false);
+        }
+        setActiveChapterId(chapterId);
+    }, []);
 
     function selectChapter(chapterId) {
         if (!chapterId || chapterId === activeChapterId) return;
@@ -435,7 +500,9 @@ export default function ReaderPage() {
                 }
 
                 setChapter(resolved);
-                window.scrollTo({ top: 0, behavior: "smooth" });
+                if (!isBookModeRef.current) {
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                }
 
                 const idx = chapters.findIndex((c) => c._id === activeChapterId);
                 const cumulativeUnits = chapters
@@ -1162,7 +1229,6 @@ export default function ReaderPage() {
                 </p>
             ) : isBookMode ? (
                 <ReaderBookSpread
-                    key={annotatedChapter._id}
                     bookTitle={book?.title || ""}
                     chapter={annotatedChapter}
                     fontSize={prefs.fontSize}
@@ -1170,11 +1236,18 @@ export default function ReaderPage() {
                     contentFontFamily={contentFontFamily}
                     themeStyles={themeStyles}
                     bookStyle={prefs.bookStyle || "classic"}
+                    pageTurnEnabled={prefs.pageTurnAnimation !== false}
                     hasPrevChapter={Boolean(prevChapter)}
                     hasNextChapter={Boolean(nextChapter)}
+                    prevChapterId={prevChapter?._id || null}
+                    nextChapterId={nextChapter?._id || null}
                     nextChapterTitle={nextChapter?.title || ""}
+                    afterNextChapterTitle={afterNextChapter?.title || ""}
                     onPrevChapter={handlePrevChapter}
                     onNextChapter={handleNextChapter}
+                    getCachedChapter={getCachedAnnotatedChapter}
+                    prepareChapter={prepareAnnotatedChapter}
+                    onCommitChapterTurn={commitCrossChapterTurn}
                     initialAtEnd={openAtEnd}
                     onClearInitialAtEnd={clearInitialAtEnd}
                     menuOpen={menuOpen || musicOpen || notesOpen || aiOpen || Boolean(selectionTarget)}
@@ -1214,22 +1287,38 @@ export default function ReaderPage() {
                                 type="button"
                                 disabled={!prevChapter}
                                 onClick={() => selectChapter(prevChapter._id)}
-                                className={`min-h-11 rounded-control border px-4 text-sm font-medium transition ${themeStyles.hoverItem} disabled:opacity-35 disabled:cursor-not-allowed ${themeStyles.border}`}
+                                className={`group inline-flex min-h-11 items-center gap-2 rounded-full border px-5 text-sm font-serif font-medium tracking-wide transition-all duration-200 hover:-translate-y-0.5 ${themeStyles.hoverItem} disabled:opacity-35 disabled:pointer-events-none ${themeStyles.border} cursor-pointer`}
                             >
-                                ← Previous
+                                <span
+                                    aria-hidden="true"
+                                    className="transition-transform duration-200 group-hover:-translate-x-0.5"
+                                >
+                                    ←
+                                </span>
+                                <span>Previous</span>
                             </button>
 
-                            <span className={`hidden sm:inline text-xs ${themeStyles.muted}`}>
-                                Tip: Use ← and → keys
+                            <span className={`hidden sm:inline font-serif text-xs italic ${themeStyles.muted}`}>
+                                Use ← and → keys to turn chapters
                             </span>
 
                             <button
                                 type="button"
                                 disabled={!nextChapter}
                                 onClick={() => selectChapter(nextChapter._id)}
-                                className="min-h-11 rounded-control bg-forest px-5 text-sm font-medium text-white transition hover:bg-forest-hover disabled:opacity-35 disabled:cursor-not-allowed"
+                                className={`group relative inline-flex min-h-11 items-center gap-2.5 rounded-full border px-6 text-sm font-serif font-medium tracking-wide transition-all duration-200 hover:-translate-y-0.5 ${themeStyles.surface} ${themeStyles.border} ${themeStyles.accentText} hover:shadow-sm disabled:opacity-35 disabled:pointer-events-none cursor-pointer`}
                             >
-                                Next Chapter →
+                                <span
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute inset-[3px] rounded-full border border-current/15 transition-colors group-hover:border-current/30"
+                                />
+                                <span>Next Chapter</span>
+                                <span
+                                    aria-hidden="true"
+                                    className="transition-transform duration-200 group-hover:translate-x-0.5"
+                                >
+                                    →
+                                </span>
                             </button>
                         </nav>
                     </article>

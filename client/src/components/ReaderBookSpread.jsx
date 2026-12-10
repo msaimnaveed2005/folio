@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
     clampInteractiveTip,
     computePageCurl,
@@ -20,8 +20,6 @@ const BOOK_WORLDS = {
         mobileRibbon: "bg-gradient-to-b from-[#8B1E24] to-[#5E1116]",
         leafBox: { top: "6.4%", left: "9.8%", right: "10.6%", bottom: "16.0%" },
         contentInset: { top: "4.4%", right: "4.8%", bottom: "7.4%", left: "4.6%" },
-        paperLight: { center: "#EEE1C6", spine: "#C4AC85", edge: "#DFCFAF" },
-        paperDark: { center: "#232428", spine: "#18191D", edge: "#1E1F23" },
         ornateCorners: false,
     },
     fantasy: {
@@ -33,8 +31,6 @@ const BOOK_WORLDS = {
         mobileRibbon: "bg-gradient-to-b from-[#1D6B4A] to-[#0E422C]",
         leafBox: { top: "6.4%", left: "9.8%", right: "10.6%", bottom: "16.0%" },
         contentInset: { top: "4.4%", right: "4.8%", bottom: "7.4%", left: "4.6%" },
-        paperLight: { center: "#E9CD98", spine: "#C09C66", edge: "#D8B97F" },
-        paperDark: { center: "#202125", spine: "#16171B", edge: "#1C1D21" },
         ornateCorners: true,
     },
     journal: {
@@ -46,8 +42,6 @@ const BOOK_WORLDS = {
         mobileRibbon: "bg-gradient-to-b from-[#B65E3D] to-[#8C4327]",
         leafBox: { top: "4.6%", left: "9.0%", right: "9.6%", bottom: "9.2%" },
         contentInset: { top: "3.8%", right: "4.2%", bottom: "5.4%", left: "3.8%" },
-        paperLight: { center: "#EAE8D8", spine: "#C5C0AA", edge: "#DEDBC9" },
-        paperDark: { center: "#242529", spine: "#1A1B1F", edge: "#1F2024" },
         ornateCorners: false,
     },
     minimal: {
@@ -59,11 +53,38 @@ const BOOK_WORLDS = {
         mobileRibbon: "bg-gradient-to-b from-[#64748B] to-[#475569]",
         leafBox: { top: "4.6%", left: "9.0%", right: "9.6%", bottom: "9.2%" },
         contentInset: { top: "3.8%", right: "4.2%", bottom: "5.4%", left: "3.8%" },
-        paperLight: { center: "#E8E8E2", spine: "#C4C0B1", edge: "#DCDCD4" },
-        paperDark: { center: "#242529", spine: "#1A1B1F", edge: "#1F2024" },
         ornateCorners: false,
     },
 };
+
+function BookNavIcon({ variant = "chevron", direction = "right", className = "" }) {
+    return (
+        <svg
+            aria-hidden="true"
+            viewBox="0 0 16 16"
+            fill="none"
+            className={`shrink-0 ${direction === "left" ? "rotate-180" : ""} ${className}`}
+        >
+            {variant === "arrow" ? (
+                <path
+                    d="M2.5 8h11m-3.75-3.75L13.5 8l-3.75 3.75"
+                    stroke="currentColor"
+                    strokeWidth="1.35"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                />
+            ) : (
+                <path
+                    d="M6 3.5 10.5 8 6 12.5"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                />
+            )}
+        </svg>
+    );
+}
 
 function OrnateCornerClasp({ positionClass }) {
     return (
@@ -90,9 +111,21 @@ function OrnateCornerClasp({ positionClass }) {
     );
 }
 
-function getPaperPageBackground(world, isDark) {
-    const p = isDark ? world.paperDark : world.paperLight;
-    return `linear-gradient(90deg, ${p.edge} 0%, ${p.center} 9%, ${p.center} 42%, ${p.spine} 50%, ${p.center} 58%, ${p.center} 91%, ${p.edge} 100%)`;
+/**
+ * Ramp fold shadows smoothly from 0 at lift-off back down to 0 before settle
+ * so mounting/unmounting the peel layer never flashes or pops.
+ */
+function computeCurlShadowOpacity(dir, tipX, totalW) {
+    if (totalW <= 0) return 0;
+    const distFromStart = dir === "next" ? totalW - tipX : tipX;
+    const distRemaining = dir === "next" ? tipX : totalW - tipX;
+    const fadeIn = Math.min(1, Math.max(0, distFromStart / Math.max(1, totalW * 0.06)));
+    const fadeOut = Math.min(1, Math.max(0, distRemaining / Math.max(1, totalW * 0.18)));
+    return Math.min(fadeIn, fadeOut);
+}
+
+function round2(value) {
+    return Math.round(value * 100) / 100;
 }
 
 function ChapterTrack({
@@ -200,47 +233,58 @@ const SpreadLeafFace = memo(function SpreadLeafFace({
     themeStyles,
     withOpaquePaper,
     rightPageEmpty,
+    totalSpreadsOverride,
     hasNextChapter,
     nextChapterTitle,
-    onNextChapter,
     canGoPrev,
     canGoNext,
     onPrevTrigger,
     onNextTrigger,
     onPassageMouseUp,
     onPassageClick,
-    htmlStartsWithHeading,
 }) {
     const isTwoPage = layout.columns === 2;
     const stride = layout.viewportWidth + layout.gap;
+    const totalSpreadsCount = totalSpreadsOverride ?? layout.totalSpreads;
     const leftPageNum = isTwoPage ? spread * 2 + 1 : spread + 1;
     const rightPageNum = spread * 2 + 2;
     const spreadIsFirst = spread === 0;
-    const spreadIsLast = spread >= layout.totalSpreads - 1;
+    const spreadIsLast = spread >= totalSpreadsCount - 1;
+    const htmlStartsWithHeading = useMemo(
+        () => /^\s*(?:<div[^>]*>\s*)*<h[1-3]\b/i.test(chapter.htmlContent || ""),
+        [chapter.htmlContent]
+    );
 
-    const surfaceStyle =
-        withOpaquePaper && !isFramed
-            ? { backgroundImage: getPaperPageBackground(world, themeStyles.isDark) }
-            : undefined;
+    const deskPaperImgSrc =
+        withOpaquePaper && isRealDeskSpread && layout.stageW > 0
+            ? themeStyles.isDark
+                ? world.darkImage
+                : world.image
+            : null;
 
     return (
         <div
-            style={surfaceStyle}
             className={`relative h-full w-full ${
-                withOpaquePaper && isFramed ? `rounded-[10px] ${themeStyles.surface}` : ""
-            } ${isRealDeskSpread ? themeStyles.inkText : ""}`}
+                withOpaquePaper ? "overflow-hidden" : ""
+            } ${withOpaquePaper && isFramed ? `rounded-[8px] ${themeStyles.surface}` : ""} ${
+                isRealDeskSpread ? themeStyles.inkText : ""
+            }`}
         >
-            {withOpaquePaper && isTwoPage && (
-                <>
-                    <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-y-0 left-1/2 -translate-x-1/2 w-10 bg-gradient-to-r from-transparent via-black/15 to-transparent"
-                    />
-                    <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-black/10"
-                    />
-                </>
+            {deskPaperImgSrc && (
+                <img
+                    src={deskPaperImgSrc}
+                    alt=""
+                    aria-hidden="true"
+                    draggable={false}
+                    style={{
+                        width: `${layout.stageW}px`,
+                        height: `${layout.stageH}px`,
+                        left: `${-layout.leafLeft}px`,
+                        top: `${-layout.leafTop}px`,
+                        maxWidth: "none",
+                    }}
+                    className="pointer-events-none absolute select-none object-fill"
+                />
             )}
 
             <div
@@ -317,21 +361,37 @@ const SpreadLeafFace = memo(function SpreadLeafFace({
 
                         {isTwoPage && spreadIsLast && rightPageEmpty && (
                             <div className="absolute inset-y-0 right-0 w-1/2 pl-8 flex flex-col items-center justify-center p-6 text-center z-20">
-                                <span className="font-serif text-2xl mb-2 opacity-70">❦</span>
-                                <p className="text-xs font-sans uppercase tracking-widest opacity-70">
+                                <div className="flex items-center gap-3 mb-2.5 opacity-60">
+                                    <span className="h-px w-8 bg-current opacity-40" />
+                                    <span className="font-serif text-xl leading-none">❦</span>
+                                    <span className="h-px w-8 bg-current opacity-40" />
+                                </div>
+                                <p className="text-[10.5px] font-sans uppercase tracking-[0.26em] opacity-65">
                                     End of Chapter {chapter.chapterIndex + 1}
                                 </p>
                                 {hasNextChapter && (
                                     <>
-                                        <p className="mt-2 font-serif text-base font-medium max-w-xs line-clamp-2">
-                                            Up next: {nextChapterTitle}
+                                        <span className="mt-3 font-serif text-xs italic opacity-60">
+                                            Up next
+                                        </span>
+                                        <p className="mt-0.5 font-serif text-[17px] font-medium leading-snug max-w-xs line-clamp-2">
+                                            {nextChapterTitle}
                                         </p>
                                         <button
                                             type="button"
-                                            onClick={onNextChapter}
-                                            className="mt-5 min-h-11 rounded-control bg-forest px-5 text-sm font-medium text-white transition hover:bg-forest-hover shadow-sm font-sans cursor-pointer"
+                                            onClick={onNextTrigger}
+                                            className="group relative mt-6 inline-flex min-h-11 items-center gap-3 rounded-full border border-current/30 bg-current/[0.04] px-6 py-2.5 font-serif text-[14.5px] font-medium tracking-[0.04em] shadow-[0_2px_12px_rgba(0,0,0,0.06)] transition-all duration-300 ease-out hover:-translate-y-0.5 hover:border-current/55 hover:bg-current/[0.09] hover:shadow-[0_10px_22px_-8px_rgba(0,0,0,0.28)] active:translate-y-0 cursor-pointer"
                                         >
-                                            Continue Reading →
+                                            <span
+                                                aria-hidden="true"
+                                                className="pointer-events-none absolute inset-[3px] rounded-full border border-current/15 transition-colors duration-300 group-hover:border-current/30"
+                                            />
+                                            <span>Continue Reading</span>
+                                            <BookNavIcon
+                                                variant="arrow"
+                                                direction="right"
+                                                className="h-4 w-4 opacity-75 transition-transform duration-300 group-hover:translate-x-1 group-hover:opacity-100"
+                                            />
                                         </button>
                                     </>
                                 )}
@@ -353,15 +413,20 @@ const SpreadLeafFace = memo(function SpreadLeafFace({
                                 type="button"
                                 disabled={!canGoPrev}
                                 onClick={onPrevTrigger}
-                                className={`min-h-10 rounded-control px-3 font-medium transition ${themeStyles.hoverItem} disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer`}
+                                className={`group inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3.5 font-medium transition-all duration-200 ${themeStyles.border} ${themeStyles.hoverItem} hover:-translate-y-px disabled:opacity-30 disabled:pointer-events-none cursor-pointer`}
                             >
-                                {spreadIsFirst ? "← Prev Chapter" : "‹ Turn Back"}
+                                <BookNavIcon
+                                    variant={spreadIsFirst ? "arrow" : "chevron"}
+                                    direction="left"
+                                    className="h-3.5 w-3.5 transition-transform duration-200 group-hover:-translate-x-0.5"
+                                />
+                                <span>{spreadIsFirst ? "Prev Chapter" : "Turn Back"}</span>
                             </button>
                             <span className="hidden sm:inline font-serif opacity-70">{leftPageNum}</span>
                         </div>
 
-                        <span className="text-[11px] tracking-wide opacity-60">
-                            Spread {spread + 1} / {layout.totalSpreads}
+                        <span className="font-serif text-xs italic tracking-wider opacity-65 tabular-nums">
+                            Spread {spread + 1} / {totalSpreadsCount}
                         </span>
 
                         <div className="flex items-center gap-3">
@@ -372,9 +437,14 @@ const SpreadLeafFace = memo(function SpreadLeafFace({
                                 type="button"
                                 disabled={!canGoNext}
                                 onClick={onNextTrigger}
-                                className={`min-h-10 rounded-control px-3 font-medium transition ${themeStyles.accentText} ${themeStyles.hoverItem} disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer`}
+                                className={`group inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3.5 font-medium transition-all duration-200 ${themeStyles.border} ${themeStyles.accentText} ${themeStyles.hoverItem} hover:-translate-y-px disabled:opacity-30 disabled:pointer-events-none cursor-pointer`}
                             >
-                                {spreadIsLast ? "Next Chapter →" : "Turn Page ›"}
+                                <span>{spreadIsLast ? "Next Chapter" : "Turn Page"}</span>
+                                <BookNavIcon
+                                    variant={spreadIsLast ? "arrow" : "chevron"}
+                                    direction="right"
+                                    className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5"
+                                />
                             </button>
                         </div>
                     </footer>
@@ -392,11 +462,18 @@ export default function ReaderBookSpread({
     contentFontFamily,
     themeStyles,
     bookStyle = "classic",
+    pageTurnEnabled = true,
     hasPrevChapter,
     hasNextChapter,
+    prevChapterId,
+    nextChapterId,
     nextChapterTitle,
+    afterNextChapterTitle,
     onPrevChapter,
     onNextChapter,
+    getCachedChapter,
+    prepareChapter,
+    onCommitChapterTurn,
     initialAtEnd,
     onClearInitialAtEnd,
     menuOpen,
@@ -407,10 +484,13 @@ export default function ReaderBookSpread({
     onFocusAnnotationHandled,
 }) {
     const uid = useId().replace(/:/g, "");
+    const deskStageRef = useRef(null);
     const leafStageRef = useRef(null);
     const stageBoxRef = useRef(null);
     const viewportRef = useRef(null);
     const contentRef = useRef(null);
+    const overlayViewportRef = useRef(null);
+    const overlayTrackRef = useRef(null);
 
     // Direct DOM refs for 60-120 FPS page-curl animation with zero per-frame React re-renders
     const revealedWrapRef = useRef(null);
@@ -423,9 +503,15 @@ export default function ReaderBookSpread({
 
     const animRafRef = useRef(null);
     const dragRef = useRef(null);
+    const curlMetaRef = useRef(null);
+    const spreadMetaCacheRef = useRef(new Map());
+    const justCommittedChapterRef = useRef(null);
+    const pendingChapterFetchRef = useRef(null);
+    const launchChapterCurlRef = useRef(null);
+    const prevChapterIdRef = useRef(chapter._id);
 
     const [spreadIndex, setSpreadIndex] = useState(0);
-    // curlMeta only mounts/unmounts curl DOM once per turn: { dir, from, to, initialTip }
+    // curlMeta only mounts/unmounts curl DOM once per turn
     const [curlMeta, setCurlMeta] = useState(null);
     const [rightPageEmpty, setRightPageEmpty] = useState(false);
     const [layout, setLayout] = useState(() => {
@@ -433,6 +519,10 @@ export default function ReaderBookSpread({
         return {
             leafW: 0,
             leafH: 0,
+            stageW: 0,
+            stageH: 0,
+            leafLeft: 0,
+            leafTop: 0,
             viewportWidth: 0,
             snappedHeight: 0,
             lineHeightPx: 0,
@@ -446,10 +536,11 @@ export default function ReaderBookSpread({
 
     const isFramed = bookStyle === "framed";
     const world = BOOK_WORLDS[bookStyle] || BOOK_WORLDS.classic;
-    const htmlStartsWithHeading = /^\s*(?:<div[^>]*>\s*)*<h[1-3]\b/i.test(
-        chapter.htmlContent || ""
-    );
     const fontSig = `${fontSize}:${fontClass}:${contentFontFamily || ""}`;
+    const layoutSig = `${layout.viewportWidth}:${layout.gap}:${layout.snappedHeight}:${layout.lineHeightPx}:${layout.columns}:${fontSig}:${bookStyle}`;
+    const canAnimatePageTurn = pageTurnEnabled && layout.columns === 2 &&
+        layout.leafW > 20 && layout.leafH > 20 && layout.viewportWidth > 0;
+    const activeCurlMeta = canAnimatePageTurn ? curlMeta : null;
 
     const cancelAnimation = useCallback(() => {
         if (animRafRef.current) {
@@ -460,6 +551,90 @@ export default function ReaderBookSpread({
 
     useEffect(() => cancelAnimation, [cancelAnimation]);
 
+    // Invalidate an uncached turn when the reader leaves its source chapter or layout.
+    useLayoutEffect(() => () => {
+        pendingChapterFetchRef.current = null;
+    }, [chapter._id]);
+
+    // Sync spread state when chapter switches directly (TOC / bookmark) vs after a seamless page-curl commit
+    useEffect(() => {
+        if (prevChapterIdRef.current === chapter._id) return;
+        prevChapterIdRef.current = chapter._id;
+        const committed = justCommittedChapterRef.current;
+        if (committed && committed.chapterId === chapter._id) {
+            justCommittedChapterRef.current = null;
+            setSpreadIndex(committed.spread);
+            if (typeof committed.rightPageEmpty === "boolean") {
+                setRightPageEmpty(committed.rightPageEmpty);
+            }
+            return;
+        }
+
+        justCommittedChapterRef.current = null;
+        cancelAnimation();
+        dragRef.current = null;
+        curlMetaRef.current = null;
+        setCurlMeta(null);
+        setSpreadIndex(0);
+    }, [chapter._id, cancelAnimation]);
+
+    // Stop an active curl when its overlay can no longer render.
+    useLayoutEffect(() => {
+        if (canAnimatePageTurn) return;
+        cancelAnimation();
+        dragRef.current = null;
+        curlMetaRef.current = null;
+        const rafId = requestAnimationFrame(() => setCurlMeta(null));
+        return () => cancelAnimationFrame(rafId);
+    }, [canAnimatePageTurn, cancelAnimation]);
+
+    // Synchronously compute spread count & right-page empty status for an incoming target chapter before first frame paints
+    useLayoutEffect(() => {
+        const curlMeta = activeCurlMeta;
+        curlMetaRef.current = curlMeta;
+        if (!curlMeta?.toChapter || !curlMeta.resolveOverlayMeta) return;
+        const track = overlayTrackRef.current;
+        const vp = overlayViewportRef.current;
+        if (!track || !vp || layout.viewportWidth <= 0) return;
+
+        const stride = layout.viewportWidth + layout.gap;
+        const totalWidth = track.scrollWidth;
+        const totalSpreads = Math.max(1, Math.ceil((totalWidth + layout.gap - 4) / stride));
+        const targetSpread = curlMeta.dir === "prev" ? totalSpreads - 1 : 0;
+
+        let computedRightEmpty = false;
+        if (layout.columns === 2 && targetSpread >= totalSpreads - 1) {
+            const trackLeft = track.getBoundingClientRect().left;
+            const nodes = track.querySelectorAll(
+                ".reader-prose p, .reader-prose h1, .reader-prose h2, .reader-prose h3, .reader-prose blockquote, .reader-prose img, .reader-prose li, header"
+            );
+            let maxOffset = 0;
+            nodes.forEach((el) => {
+                const r = el.getBoundingClientRect();
+                if (r.width > 0 || r.height > 0) {
+                    maxOffset = Math.max(maxOffset, r.right - trackLeft);
+                }
+            });
+            computedRightEmpty =
+                maxOffset > 0 && maxOffset <= targetSpread * stride + layout.viewportWidth / 2 + 4;
+        }
+
+        spreadMetaCacheRef.current.set(`${curlMeta.toChapter._id}|${layoutSig}`, {
+            totalSpreads,
+            rightPageEmpty: computedRightEmpty,
+        });
+
+        const updated = {
+            ...curlMeta,
+            to: targetSpread,
+            toTotalSpreads: totalSpreads,
+            toRightPageEmpty: computedRightEmpty,
+            resolveOverlayMeta: false,
+        };
+        curlMetaRef.current = updated;
+        setCurlMeta(updated);
+    }, [activeCurlMeta, layout.columns, layout.gap, layout.viewportWidth, layoutSig]);
+
     // Apply computed fold geometry directly to GPU-accelerated DOM styles & SVG gradients
     const applyCurlToDom = useCallback(
         (dir, tipX, tipY) => {
@@ -467,6 +642,8 @@ export default function ReaderBookSpread({
             const height = layout.leafH;
             const geom = computePageCurl({ dir, totalW, height, tipX, tipY });
             if (!geom) return;
+
+            const fadeOpacity = computeCurlShadowOpacity(dir, tipX, totalW);
 
             if (revealedWrapRef.current) {
                 revealedWrapRef.current.style.clipPath = geom.revealedClip;
@@ -477,11 +654,11 @@ export default function ReaderBookSpread({
             if (flapTransformRef.current) {
                 flapTransformRef.current.style.transformOrigin = geom.flapOrigin;
                 flapTransformRef.current.style.transform = geom.flapTransform;
+                flapTransformRef.current.style.boxShadow =
+                    fadeOpacity > 0.01
+                        ? `0 8px 22px rgba(0, 0, 0, ${(0.2 * fadeOpacity).toFixed(3)})`
+                        : "none";
             }
-
-            // Smoothly dissolve fold shadows in the last 18% of travel so settling never snaps
-            const distRemaining = dir === "next" ? tipX : totalW - tipX;
-            const fadeOpacity = Math.min(1, Math.max(0, distRemaining / Math.max(1, totalW * 0.16)));
 
             if (underShadowSvgRef.current) {
                 underShadowSvgRef.current.style.opacity = fadeOpacity.toFixed(3);
@@ -505,7 +682,7 @@ export default function ReaderBookSpread({
         [layout.leafW, layout.leafH]
     );
 
-    // Drive RAF sweep cleanly once curlMeta mounts or animates
+    // Drive RAF sweep cleanly once curlMeta commits in the DOM
     const startRafTurn = useCallback(
         ({ dir, to, startTip, durationMs = TURN_ANIM_MS, complete = true }) => {
             cancelAnimation();
@@ -517,12 +694,25 @@ export default function ReaderBookSpread({
                 return;
             }
 
-            const startTime = performance.now();
+            let startTime = null;
             const endTip = complete
                 ? { x: dir === "next" ? 0 : totalW, y: height }
                 : { x: dir === "next" ? totalW : 0, y: height };
 
             function frame(now) {
+                // Wait until React commits the curl overlay DOM nodes & target chapter layout before starting clock
+                if (
+                    !revealedWrapRef.current ||
+                    !flapWrapRef.current ||
+                    curlMetaRef.current?.resolveOverlayMeta
+                ) {
+                    animRafRef.current = requestAnimationFrame(frame);
+                    return;
+                }
+                if (startTime === null) {
+                    startTime = now;
+                }
+
                 const rawT = Math.min(1, (now - startTime) / durationMs);
                 const eased = easeOutCubic(rawT);
 
@@ -533,7 +723,7 @@ export default function ReaderBookSpread({
                     const y = startTip.y + (endTip.y - startTip.y) * eased - arch;
                     tip = { x, y };
                 } else {
-                    const arc = tipAlongTurnArc(eased, totalW, height);
+                    const arc = tipAlongTurnArc(0.004 + eased * 0.996, totalW, height);
                     tip = dir === "next" ? arc : { x: totalW - arc.x, y: arc.y };
                 }
 
@@ -541,8 +731,33 @@ export default function ReaderBookSpread({
 
                 if (rawT >= 1) {
                     animRafRef.current = null;
+                    const active = curlMetaRef.current;
+                    const resolvedTo = active?.to ?? to;
+                    const resolvedToChapter = active?.toChapter ?? null;
+                    const resolvedRightEmpty = active?.toRightPageEmpty ?? null;
+                    const resolvedTotalSpreads = active?.toTotalSpreads ?? null;
+                    curlMetaRef.current = null;
+
                     if (complete) {
-                        setSpreadIndex(to);
+                        if (resolvedToChapter) {
+                            justCommittedChapterRef.current = {
+                                chapterId: resolvedToChapter._id,
+                                spread: resolvedTo,
+                                rightPageEmpty: resolvedRightEmpty,
+                            };
+                            onCommitChapterTurn?.(resolvedToChapter._id);
+                        }
+                        setSpreadIndex(resolvedTo);
+                        if (resolvedRightEmpty !== null) {
+                            setRightPageEmpty(resolvedRightEmpty);
+                        }
+                        if (resolvedTotalSpreads !== null) {
+                            setLayout((prev) =>
+                                prev.totalSpreads === resolvedTotalSpreads
+                                    ? prev
+                                    : { ...prev, totalSpreads: resolvedTotalSpreads }
+                            );
+                        }
                     }
                     setCurlMeta(null);
                     return;
@@ -553,7 +768,7 @@ export default function ReaderBookSpread({
 
             animRafRef.current = requestAnimationFrame(frame);
         },
-        [applyCurlToDom, cancelAnimation, layout.leafH, layout.leafW]
+        [applyCurlToDom, cancelAnimation, layout.leafH, layout.leafW, onCommitChapterTurn]
     );
 
     // Measure full leaf stage dimensions + snap column viewport height cleanly to integer lines
@@ -567,6 +782,12 @@ export default function ReaderBookSpread({
         function measure() {
             const leafW = leafEl.clientWidth;
             const leafH = leafEl.clientHeight;
+            const deskRect = deskStageRef.current?.getBoundingClientRect();
+            const leafRect = leafEl.getBoundingClientRect();
+            const stageW = deskRect ? round2(deskRect.width) : 0;
+            const stageH = deskRect ? round2(deskRect.height) : 0;
+            const leafLeft = deskRect ? round2(leafRect.left - deskRect.left) : 0;
+            const leafTop = deskRect ? round2(leafRect.top - deskRect.top) : 0;
             const w = stageBox.clientWidth;
             const availH = stageBox.clientHeight;
             const isDesk = typeof window !== "undefined" ? window.innerWidth >= 768 : true;
@@ -601,6 +822,10 @@ export default function ReaderBookSpread({
                 if (
                     prev.leafW === leafW &&
                     prev.leafH === leafH &&
+                    prev.stageW === stageW &&
+                    prev.stageH === stageH &&
+                    prev.leafLeft === leafLeft &&
+                    prev.leafTop === leafTop &&
                     prev.viewportWidth === w &&
                     prev.snappedHeight === snappedHeight &&
                     prev.lineHeightPx === lineHeightPx &&
@@ -615,6 +840,10 @@ export default function ReaderBookSpread({
                 return {
                     leafW,
                     leafH,
+                    stageW,
+                    stageH,
+                    leafLeft,
+                    leafTop,
                     viewportWidth: w,
                     snappedHeight,
                     lineHeightPx,
@@ -635,6 +864,7 @@ export default function ReaderBookSpread({
                 }
             }
 
+            let computedRightEmpty = false;
             if (cols === 2) {
                 const centerX = viewport.getBoundingClientRect().left + w / 2 + 4;
                 const nodes = content.querySelectorAll(
@@ -647,9 +877,18 @@ export default function ReaderBookSpread({
                         maxRight = Math.max(maxRight, r.right);
                     }
                 });
-                setRightPageEmpty(maxRight > 0 && maxRight <= centerX);
+                computedRightEmpty = maxRight > 0 && maxRight <= centerX;
+                setRightPageEmpty(computedRightEmpty);
             } else {
                 setRightPageEmpty(false);
+            }
+
+            if (spreadIndex >= totalSpreads - 1 || totalSpreads === 1) {
+                const sig = `${w}:${gap}:${snappedHeight}:${lineHeightPx}:${cols}:${fontSig}:${bookStyle}`;
+                spreadMetaCacheRef.current.set(`${chapter._id}|${sig}`, {
+                    totalSpreads,
+                    rightPageEmpty: computedRightEmpty,
+                });
             }
         }
 
@@ -726,73 +965,174 @@ export default function ReaderBookSpread({
     const canGoPrev = !isFirstSpread || hasPrevChapter;
     const canGoNext = !isLastSpread || hasNextChapter;
 
+    const buildCurlMeta = useCallback(
+        ({ dir, from, to, toChapter = null, initialTip }) => {
+            if (!toChapter) {
+                return { dir, from, to, toChapter: null, initialTip, resolveOverlayMeta: false };
+            }
+            const cachedMeta = spreadMetaCacheRef.current.get(`${toChapter._id}|${layoutSig}`);
+            if (cachedMeta) {
+                return {
+                    dir,
+                    from,
+                    to: dir === "prev" ? cachedMeta.totalSpreads - 1 : 0,
+                    toChapter,
+                    toTotalSpreads: cachedMeta.totalSpreads,
+                    toRightPageEmpty: cachedMeta.rightPageEmpty,
+                    initialTip,
+                    resolveOverlayMeta: false,
+                };
+            }
+            return {
+                dir,
+                from,
+                to: 0,
+                toChapter,
+                toTotalSpreads: null,
+                toRightPageEmpty: null,
+                initialTip,
+                resolveOverlayMeta: true,
+            };
+        },
+        [layoutSig]
+    );
+
+    const launchCurl = useCallback(
+        ({ dir, to, toChapter = null, startTip = null, durationMs = TURN_ANIM_MS, complete = true }) => {
+            const arc = tipAlongTurnArc(0.004, layout.leafW, layout.leafH);
+            const fallbackTip = dir === "next" ? arc : { x: layout.leafW - arc.x, y: arc.y };
+            const meta = buildCurlMeta({
+                dir,
+                from: spreadIndex,
+                to,
+                toChapter,
+                initialTip: startTip || fallbackTip,
+            });
+            curlMetaRef.current = meta;
+            setCurlMeta(meta);
+            startRafTurn({
+                dir,
+                to: meta.to,
+                startTip: startTip || undefined,
+                durationMs,
+                complete,
+            });
+        },
+        [buildCurlMeta, layout.leafH, layout.leafW, spreadIndex, startRafTurn]
+    );
+
+    useLayoutEffect(() => {
+        launchChapterCurlRef.current = canAnimatePageTurn ? launchCurl : null;
+    }, [canAnimatePageTurn, launchCurl]);
+
     const triggerTurn = useCallback(
         (dir) => {
-            if (dragRef.current || animRafRef.current) return;
+            if (dragRef.current || animRafRef.current || pendingChapterFetchRef.current) return;
 
-            if (dir === "prev") {
-                if (spreadIndex > 0) {
-                    if (!isTwoPage || layout.leafW <= 20) {
-                        setSpreadIndex((s) => s - 1);
-                        return;
-                    }
-                    const arc = tipAlongTurnArc(0.02, layout.leafW, layout.leafH);
-                    const startTip = { x: layout.leafW - arc.x, y: arc.y };
-                    const to = spreadIndex - 1;
-                    setCurlMeta({ dir: "prev", from: spreadIndex, to, initialTip: startTip });
-                    startRafTurn({ dir: "prev", to, durationMs: TURN_ANIM_MS, complete: true });
-                } else if (hasPrevChapter) {
-                    onPrevChapter();
+            const isPrev = dir === "prev";
+            const canTurnInChapter = isPrev ? spreadIndex > 0 : spreadIndex < layout.totalSpreads - 1;
+
+            if (canTurnInChapter) {
+                const targetSpread = isPrev ? spreadIndex - 1 : spreadIndex + 1;
+                if (!canAnimatePageTurn) {
+                    setSpreadIndex(targetSpread);
+                    return;
                 }
-            } else {
-                if (spreadIndex < layout.totalSpreads - 1) {
-                    if (!isTwoPage || layout.leafW <= 20) {
-                        setSpreadIndex((s) => s + 1);
-                        return;
-                    }
-                    const startTip = tipAlongTurnArc(0.02, layout.leafW, layout.leafH);
-                    const to = spreadIndex + 1;
-                    setCurlMeta({ dir: "next", from: spreadIndex, to, initialTip: startTip });
-                    startRafTurn({ dir: "next", to, durationMs: TURN_ANIM_MS, complete: true });
-                } else if (hasNextChapter) {
-                    onNextChapter();
-                }
+                launchCurl({ dir, to: targetSpread });
+                return;
             }
+
+            const targetId = isPrev ? prevChapterId : nextChapterId;
+            if (!targetId) return;
+
+            const navigateChapter = isPrev ? onPrevChapter : onNextChapter;
+            if (!canAnimatePageTurn) {
+                navigateChapter();
+                return;
+            }
+
+            const syncTarget = getCachedChapter?.(targetId);
+            if (syncTarget) {
+                launchCurl({ dir, to: 0, toChapter: syncTarget });
+                return;
+            }
+
+            if (!prepareChapter) {
+                navigateChapter();
+                return;
+            }
+
+            const pendingTurn = {};
+            pendingChapterFetchRef.current = pendingTurn;
+            prepareChapter(targetId)
+                .catch(() => null)
+                .then((loaded) => {
+                    if (pendingChapterFetchRef.current !== pendingTurn) return;
+                    pendingChapterFetchRef.current = null;
+                    const launchChapterCurl = launchChapterCurlRef.current;
+                    if (loaded && launchChapterCurl) {
+                        launchChapterCurl({ dir, to: 0, toChapter: loaded });
+                    } else {
+                        navigateChapter();
+                    }
+                });
         },
         [
-            hasNextChapter,
-            hasPrevChapter,
-            isTwoPage,
-            layout.leafH,
-            layout.leafW,
+            canAnimatePageTurn,
+            getCachedChapter,
+            launchCurl,
             layout.totalSpreads,
+            nextChapterId,
             onNextChapter,
             onPrevChapter,
+            prepareChapter,
+            prevChapterId,
             spreadIndex,
-            startRafTurn,
         ]
     );
 
     const handlePrevTrigger = useCallback(() => triggerTurn("prev"), [triggerTurn]);
     const handleNextTrigger = useCallback(() => triggerTurn("next"), [triggerTurn]);
 
-    // Interactive mouse/touch edge drag-to-peel with zero React re-renders during drag
+    // Interactive mouse/touch edge drag-to-peel (including cached cross-chapter edges)
     function handleEdgePointerDown(dir, e) {
-        if (e.button !== 0 || !isTwoPage || layout.leafW <= 20 || animRafRef.current) return;
+        if (
+            e.button !== 0 ||
+            !isTwoPage ||
+            layout.leafW <= 20 ||
+            animRafRef.current ||
+            pendingChapterFetchRef.current
+        ) {
+            return;
+        }
         const canTurnInChapter =
             dir === "next" ? spreadIndex < layout.totalSpreads - 1 : spreadIndex > 0;
-        const canSwitchChapter = dir === "next" ? hasNextChapter : hasPrevChapter;
+        const targetChapId = dir === "next" ? nextChapterId : prevChapterId;
 
-        if (!canTurnInChapter) {
-            if (canSwitchChapter) triggerTurn(dir);
+        if (!canAnimatePageTurn) {
+            if (canTurnInChapter || targetChapId) triggerTurn(dir);
             return;
+        }
+
+        let targetChapter = null;
+        if (!canTurnInChapter) {
+            if (!targetChapId) return;
+            targetChapter = getCachedChapter?.(targetChapId) || null;
+            if (!targetChapter) {
+                triggerTurn(dir);
+                return;
+            }
         }
 
         e.preventDefault();
         cancelAnimation();
         e.currentTarget.setPointerCapture(e.pointerId);
 
-        const targetIdx = dir === "next" ? spreadIndex + 1 : spreadIndex - 1;
+        const targetIdx = canTurnInChapter
+            ? dir === "next"
+                ? spreadIndex + 1
+                : spreadIndex - 1
+            : 0;
         dragRef.current = {
             dir,
             pointerId: e.pointerId,
@@ -801,6 +1141,7 @@ export default function ReaderBookSpread({
             moved: false,
             from: spreadIndex,
             to: targetIdx,
+            toChapter: targetChapter,
             lastTip: null,
         };
     }
@@ -821,12 +1162,15 @@ export default function ReaderBookSpread({
 
         if (!drag.moved) {
             drag.moved = true;
-            setCurlMeta({
+            const meta = buildCurlMeta({
                 dir: drag.dir,
                 from: drag.from,
                 to: drag.to,
+                toChapter: drag.toChapter,
                 initialTip: clamped,
             });
+            curlMetaRef.current = meta;
+            setCurlMeta(meta);
             return;
         }
 
@@ -842,15 +1186,7 @@ export default function ReaderBookSpread({
         }
 
         if (!drag.moved) {
-            const arc = tipAlongTurnArc(0.02, layout.leafW, layout.leafH);
-            const startTip = drag.dir === "next" ? arc : { x: layout.leafW - arc.x, y: arc.y };
-            setCurlMeta({ dir: drag.dir, from: drag.from, to: drag.to, initialTip: startTip });
-            startRafTurn({
-                dir: drag.dir,
-                to: drag.to,
-                durationMs: TURN_ANIM_MS,
-                complete: true,
-            });
+            launchCurl({ dir: drag.dir, to: drag.to, toChapter: drag.toChapter });
             return;
         }
 
@@ -870,7 +1206,7 @@ export default function ReaderBookSpread({
     // Keyboard arrow page turning
     useEffect(() => {
         function handleKeyDown(e) {
-            if (tocOpen || menuOpen || curlMeta || animRafRef.current) return;
+            if (tocOpen || menuOpen || activeCurlMeta || animRafRef.current) return;
             if (e.key === "ArrowLeft") {
                 triggerTurn("prev");
             } else if (e.key === "ArrowRight") {
@@ -880,18 +1216,22 @@ export default function ReaderBookSpread({
 
         window.addEventListener("keydown", handleKeyDown);
         return () => window.removeEventListener("keydown", handleKeyDown);
-    }, [tocOpen, menuOpen, curlMeta, triggerTurn]);
+    }, [tocOpen, menuOpen, activeCurlMeta, triggerTurn]);
 
     const initialFoldGeometry = useMemo(() => {
-        if (!curlMeta || !isTwoPage || layout.leafW <= 10) return null;
+        if (!activeCurlMeta || !isTwoPage || layout.leafW <= 10) return null;
         return computePageCurl({
-            dir: curlMeta.dir,
+            dir: activeCurlMeta.dir,
             totalW: layout.leafW,
             height: layout.leafH,
-            tipX: curlMeta.initialTip.x,
-            tipY: curlMeta.initialTip.y,
+            tipX: activeCurlMeta.initialTip.x,
+            tipY: activeCurlMeta.initialTip.y,
         });
-    }, [curlMeta, isTwoPage, layout.leafW, layout.leafH]);
+    }, [activeCurlMeta, isTwoPage, layout.leafW, layout.leafH]);
+
+    const initialShadowOpacity = activeCurlMeta
+        ? computeCurlShadowOpacity(activeCurlMeta.dir, activeCurlMeta.initialTip.x, layout.leafW)
+        : 0;
 
     const halfW = layout.leafW / 2;
 
@@ -910,14 +1250,12 @@ export default function ReaderBookSpread({
             rightPageEmpty,
             hasNextChapter,
             nextChapterTitle,
-            onNextChapter,
             canGoPrev,
             canGoNext,
             onPrevTrigger: handlePrevTrigger,
             onNextTrigger: handleNextTrigger,
             onPassageMouseUp,
             onPassageClick,
-            htmlStartsWithHeading,
         }),
         [
             bookTitle,
@@ -929,13 +1267,11 @@ export default function ReaderBookSpread({
             handleNextTrigger,
             handlePrevTrigger,
             hasNextChapter,
-            htmlStartsWithHeading,
             isDesktop,
             isFramed,
             isRealDeskSpread,
             layout,
             nextChapterTitle,
-            onNextChapter,
             onPassageClick,
             onPassageMouseUp,
             rightPageEmpty,
@@ -943,6 +1279,21 @@ export default function ReaderBookSpread({
             world,
         ]
     );
+
+    const overlaySpreadProps = useMemo(() => {
+        if (!activeCurlMeta?.toChapter) return sharedSpreadProps;
+        const isPrevTarget = activeCurlMeta.dir === "prev";
+        return {
+            ...sharedSpreadProps,
+            chapter: activeCurlMeta.toChapter,
+            totalSpreadsOverride: activeCurlMeta.toTotalSpreads ?? undefined,
+            rightPageEmpty: activeCurlMeta.toRightPageEmpty ?? false,
+            hasNextChapter: isPrevTarget ? true : Boolean(afterNextChapterTitle),
+            nextChapterTitle: isPrevTarget ? chapter.title : afterNextChapterTitle || "",
+            canGoPrev: isPrevTarget ? Boolean(prevChapterId) : true,
+            canGoNext: isPrevTarget ? true : Boolean(afterNextChapterTitle),
+        };
+    }, [afterNextChapterTitle, chapter.title, activeCurlMeta, prevChapterId, sharedSpreadProps]);
 
     const outerWrapperClass = isRealDeskSpread
         ? `relative w-full h-[calc(100vh-65px)] overflow-hidden select-none flex items-center justify-center ${world.stageBg}`
@@ -971,7 +1322,7 @@ export default function ReaderBookSpread({
             />
 
             {/* GPU-Composited Diagonal Paper Peel Layers (Ref-updated at 60-120fps) */}
-            {curlMeta && initialFoldGeometry && (
+            {activeCurlMeta && initialFoldGeometry && (
                 <>
                     {/* 1. Revealed Underlying Page Half inside Peeled Polygon */}
                     <div
@@ -983,8 +1334,10 @@ export default function ReaderBookSpread({
                         className="pointer-events-none absolute inset-0 z-20"
                     >
                         <SpreadLeafFace
-                            {...sharedSpreadProps}
-                            spread={curlMeta.to}
+                            {...overlaySpreadProps}
+                            trackRef={activeCurlMeta.toChapter ? overlayTrackRef : undefined}
+                            viewportRef={activeCurlMeta.toChapter ? overlayViewportRef : undefined}
+                            spread={activeCurlMeta.to}
                             withOpaquePaper
                         />
 
@@ -992,6 +1345,7 @@ export default function ReaderBookSpread({
                             ref={underShadowSvgRef}
                             aria-hidden="true"
                             viewBox={`0 0 ${layout.leafW} ${layout.leafH}`}
+                            style={{ opacity: initialShadowOpacity }}
                             className="pointer-events-none absolute inset-0 h-full w-full"
                         >
                             <defs>
@@ -1033,20 +1387,26 @@ export default function ReaderBookSpread({
                                 height: `${layout.leafH}px`,
                                 transformOrigin: initialFoldGeometry.flapOrigin,
                                 transform: initialFoldGeometry.flapTransform,
+                                boxShadow:
+                                    initialShadowOpacity > 0.01
+                                        ? `0 8px 22px rgba(0, 0, 0, ${(
+                                              0.2 * initialShadowOpacity
+                                          ).toFixed(3)})`
+                                        : "none",
                                 willChange: "transform",
                             }}
-                            className="relative overflow-hidden shadow-[0_8px_22px_rgba(0,0,0,0.22)]"
+                            className="relative overflow-hidden"
                         >
                             <div
                                 style={{
                                     width: `${layout.leafW}px`,
                                     height: `${layout.leafH}px`,
-                                    marginLeft: curlMeta.dir === "next" ? "0px" : `-${halfW}px`,
+                                    marginLeft: activeCurlMeta.dir === "next" ? "0px" : `-${halfW}px`,
                                 }}
                             >
                                 <SpreadLeafFace
-                                    {...sharedSpreadProps}
-                                    spread={curlMeta.to}
+                                    {...overlaySpreadProps}
+                                    spread={activeCurlMeta.to}
                                     withOpaquePaper
                                 />
                             </div>
@@ -1057,6 +1417,7 @@ export default function ReaderBookSpread({
                             ref={flapShadowSvgRef}
                             aria-hidden="true"
                             viewBox={`0 0 ${layout.leafW} ${layout.leafH}`}
+                            style={{ opacity: initialShadowOpacity }}
                             className="pointer-events-none absolute inset-0 h-full w-full"
                         >
                             <defs>
@@ -1102,12 +1463,14 @@ export default function ReaderBookSpread({
                     onPointerMove={handleEdgePointerMove}
                     onPointerUp={handleEdgePointerUp}
                     onPointerCancel={handleEdgePointerUp}
-                    className="group absolute inset-y-0 left-0 w-10 sm:w-14 z-40 flex items-center justify-start pl-1 cursor-grab active:cursor-grabbing"
+                    className={`group absolute inset-y-0 left-0 w-10 sm:w-14 z-40 flex items-center justify-start pl-1.5 ${
+                        pageTurnEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
+                    }`}
                 >
                     <span
-                        className={`h-10 w-7 rounded-full border flex items-center justify-center text-base shadow-sm opacity-0 group-hover:opacity-100 transition-opacity ${themeStyles.surface} ${themeStyles.border}`}
+                        className={`h-11 w-8 rounded-full border backdrop-blur-md flex items-center justify-center shadow-[0_4px_14px_rgba(0,0,0,0.22)] opacity-0 group-hover:opacity-95 group-hover:scale-105 transition-all duration-200 ${themeStyles.surface} ${themeStyles.border}`}
                     >
-                        ‹
+                        <BookNavIcon variant="chevron" direction="left" className="h-4 w-4 opacity-80" />
                     </span>
                 </div>
             )}
@@ -1121,12 +1484,14 @@ export default function ReaderBookSpread({
                     onPointerMove={handleEdgePointerMove}
                     onPointerUp={handleEdgePointerUp}
                     onPointerCancel={handleEdgePointerUp}
-                    className="group absolute inset-y-0 right-0 w-10 sm:w-14 z-40 flex items-center justify-end pr-1 cursor-grab active:cursor-grabbing"
+                    className={`group absolute inset-y-0 right-0 w-10 sm:w-14 z-40 flex items-center justify-end pr-1.5 ${
+                        pageTurnEnabled ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
+                    }`}
                 >
                     <span
-                        className={`h-10 w-7 rounded-full border flex items-center justify-center text-base shadow-sm opacity-0 group-hover:opacity-100 transition-opacity ${themeStyles.surface} ${themeStyles.border}`}
+                        className={`h-11 w-8 rounded-full border backdrop-blur-md flex items-center justify-center shadow-[0_4px_14px_rgba(0,0,0,0.22)] opacity-0 group-hover:opacity-95 group-hover:scale-105 transition-all duration-200 ${themeStyles.surface} ${themeStyles.border}`}
                     >
-                        ›
+                        <BookNavIcon variant="chevron" direction="right" className="h-4 w-4 opacity-80" />
                     </span>
                 </div>
             )}
@@ -1137,6 +1502,7 @@ export default function ReaderBookSpread({
         <div className={outerWrapperClass}>
             {/* Stage Container: Original Black-Bound Framed Book | Full-Viewport Desk Book | Mobile Leaf */}
             <div
+                ref={deskStageRef}
                 className={
                     isFramed
                         ? "mx-auto w-full"
@@ -1205,29 +1571,41 @@ export default function ReaderBookSpread({
                 )}
             </div>
 
-            {/* Real Desk Mode: Slim Translucent Navigation Pill Floating on Bottom Desk Rim */}
+            {/* Real Desk Mode: Slim Floating Navigation Dock on Bottom Desk Rim */}
             {isRealDeskSpread && (
                 <div
-                    className={`absolute bottom-1.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 rounded-full border px-3.5 py-0.5 text-[11px] font-sans backdrop-blur-md shadow-md opacity-85 hover:opacity-100 transition-opacity ${themeStyles.surface} ${themeStyles.border}`}
+                    className={`absolute bottom-1.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 rounded-full border px-1.5 py-1 text-[11.5px] font-sans backdrop-blur-md shadow-[0_8px_24px_-6px_rgba(0,0,0,0.45)] ring-1 ring-inset ring-white/10 opacity-85 hover:opacity-100 transition-all duration-300 ${themeStyles.surface} ${themeStyles.border}`}
                 >
                     <button
                         type="button"
                         disabled={!canGoPrev}
                         onClick={handlePrevTrigger}
-                        className={`min-h-7 rounded-full px-2 font-medium transition ${themeStyles.hoverItem} disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer`}
+                        className={`group inline-flex min-h-7 items-center gap-1.5 rounded-full px-3 font-medium tracking-wide transition-all duration-200 ${themeStyles.hoverItem} active:scale-[0.98] disabled:opacity-30 disabled:pointer-events-none cursor-pointer`}
                     >
-                        {isFirstSpread ? "← Prev Chapter" : "‹ Turn Back"}
+                        <BookNavIcon
+                            variant={isFirstSpread ? "arrow" : "chevron"}
+                            direction="left"
+                            className="h-3.5 w-3.5 transition-transform duration-200 group-hover:-translate-x-0.5"
+                        />
+                        <span>{isFirstSpread ? "Prev Chapter" : "Turn Back"}</span>
                     </button>
-                    <span className={`text-[11px] tracking-wide ${themeStyles.muted}`}>
-                        Spread {spreadIndex + 1} / {layout.totalSpreads}
+                    <span aria-hidden="true" className="h-3.5 w-px bg-current/15" />
+                    <span className={`px-2.5 font-serif text-[11.5px] italic tracking-wider tabular-nums ${themeStyles.muted}`}>
+                        {spreadIndex + 1} / {layout.totalSpreads}
                     </span>
+                    <span aria-hidden="true" className="h-3.5 w-px bg-current/15" />
                     <button
                         type="button"
                         disabled={!canGoNext}
                         onClick={handleNextTrigger}
-                        className={`min-h-7 rounded-full px-2 font-medium transition ${themeStyles.accentText} ${themeStyles.hoverItem} disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer`}
+                        className={`group inline-flex min-h-7 items-center gap-1.5 rounded-full px-3 font-medium tracking-wide transition-all duration-200 ${themeStyles.accentText} ${themeStyles.hoverItem} active:scale-[0.98] disabled:opacity-30 disabled:pointer-events-none cursor-pointer`}
                     >
-                        {isLastSpread ? "Next Chapter →" : "Turn Page ›"}
+                        <span>{isLastSpread ? "Next Chapter" : "Turn Page"}</span>
+                        <BookNavIcon
+                            variant={isLastSpread ? "arrow" : "chevron"}
+                            direction="right"
+                            className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-0.5"
+                        />
                     </button>
                 </div>
             )}

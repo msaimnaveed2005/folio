@@ -151,38 +151,79 @@ export default function ReaderAppearanceMenu({
                     </div>
                 </div>
 
-                {/* 5. Real Open-Book World (shown in 2-Page Book Mode) */}
+                {/* 5. Real Open-Book World & Page Turn Toggle (shown in 2-Page Book Mode) */}
                 {(prefs.layout || "scroll") === "spread" && (
-                    <div>
-                        <p className={`mb-2 text-xs font-semibold uppercase tracking-wider ${themeStyles.muted}`}>
-                            Book Scene
-                        </p>
-                        <div className="grid grid-cols-2 gap-2">
-                            {BOOK_STYLE_OPTIONS.map((style) => {
-                                const active = (prefs.bookStyle || "classic") === style.id;
-                                return (
-                                    <button
-                                        key={style.id}
-                                        type="button"
-                                        onClick={() => onUpdatePrefs({ bookStyle: style.id })}
-                                        className={`min-h-11 rounded-control border px-2.5 text-xs font-medium transition flex items-center gap-2 text-left ${
-                                            style.spanFull ? "col-span-2" : ""
-                                        } ${
-                                            active
-                                                ? themeStyles.activeChip
-                                                : `${themeStyles.border} ${themeStyles.hoverItem}`
-                                        }`}
-                                    >
-                                        <span
-                                            aria-hidden="true"
-                                            className={`h-3.5 w-3.5 shrink-0 rounded-sm border ${style.swatch}`}
-                                        />
-                                        <span className="truncate">{style.label}</span>
-                                    </button>
-                                );
-                            })}
+                    <>
+                        <div>
+                            <p className={`mb-2 text-xs font-semibold uppercase tracking-wider ${themeStyles.muted}`}>
+                                Book Scene
+                            </p>
+                            <div className="grid grid-cols-2 gap-2">
+                                {BOOK_STYLE_OPTIONS.map((style) => {
+                                    const active = (prefs.bookStyle || "classic") === style.id;
+                                    return (
+                                        <button
+                                            key={style.id}
+                                            type="button"
+                                            onClick={() => onUpdatePrefs({ bookStyle: style.id })}
+                                            className={`min-h-11 rounded-control border px-2.5 text-xs font-medium transition flex items-center gap-2 text-left ${
+                                                style.spanFull ? "col-span-2" : ""
+                                            } ${
+                                                active
+                                                    ? themeStyles.activeChip
+                                                    : `${themeStyles.border} ${themeStyles.hoverItem}`
+                                            }`}
+                                        >
+                                            <span
+                                                aria-hidden="true"
+                                                className={`h-3.5 w-3.5 shrink-0 rounded-sm border ${style.swatch}`}
+                                            />
+                                            <span className="truncate">{style.label}</span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
                         </div>
-                    </div>
+
+                        <div>
+                            <p className={`mb-2 text-xs font-semibold uppercase tracking-wider ${themeStyles.muted}`}>
+                                Page Turn Effect
+                            </p>
+                            <button
+                                type="button"
+                                role="switch"
+                                aria-checked={prefs.pageTurnAnimation !== false}
+                                onClick={() =>
+                                    onUpdatePrefs({
+                                        pageTurnAnimation: prefs.pageTurnAnimation === false,
+                                    })
+                                }
+                                className={`w-full min-h-11 rounded-control border px-3 py-2 text-sm font-medium transition flex items-center justify-between gap-3 cursor-pointer ${
+                                    prefs.pageTurnAnimation !== false
+                                        ? themeStyles.activeChip
+                                        : `${themeStyles.border} ${themeStyles.hoverItem}`
+                                }`}
+                            >
+                                <span>Turn Page Animation</span>
+                                <span
+                                    aria-hidden="true"
+                                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors ${
+                                        prefs.pageTurnAnimation !== false
+                                            ? "bg-current/25 border-current/45"
+                                            : "bg-black/15 border-current/20"
+                                    }`}
+                                >
+                                    <span
+                                        className={`inline-block h-3.5 w-3.5 rounded-full bg-current transition-transform duration-200 ${
+                                            prefs.pageTurnAnimation !== false
+                                                ? "translate-x-4"
+                                                : "translate-x-0.5"
+                                        }`}
+                                    />
+                                </span>
+                            </button>
+                        </div>
+                    </>
                 )}
             </div>
         </>

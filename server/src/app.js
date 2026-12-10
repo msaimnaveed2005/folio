@@ -8,6 +8,7 @@ import progressRouter from "./routes/progress.routes.js";
 import musicRouter from "./routes/music.routes.js";
 import annotationRouter from "./routes/annotation.routes.js";
 import aiRouter from "./routes/ai.routes.js";
+import readingRouter from "./routes/readingInsights.routes.js";
 
 const app = express();
 
@@ -42,5 +43,6 @@ app.use("/api/progress", progressRouter);
 app.use("/api/music", musicRouter);
 app.use("/api/annotations", annotationRouter);
 app.use("/api/ai", aiRouter);
+app.use("/api/reading", readingRouter);
 
 export default app;

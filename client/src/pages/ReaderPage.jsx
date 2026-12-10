@@ -27,6 +27,7 @@ import { createAmbientEngine } from "../utils/ambientAudio";
 import { captureReadingPosition } from "../utils/readerPosition";
 import { applyHighlightsToHtml, captureSelectionAnchor } from "../utils/textAnchor";
 import { useOriginalBookFont } from "../utils/useOriginalBookFont";
+import { useReadingActivity } from "../utils/useReadingActivity";
 
 const READER_THEMES = {
     light: {
@@ -273,6 +274,15 @@ export default function ReaderPage() {
     }, [isBookMode]);
     const activeIndex = chapters.findIndex((c) => c._id === activeChapterId);
     const aiOpen = aiTarget?.bookId === bookId && aiTarget?.chapterId === activeChapterId;
+    useReadingActivity({
+        bookId,
+        chapterId: activeChapterId,
+        token: accessToken,
+        enabled: Boolean(book?._id === bookId && chapter?._id === activeChapterId && !loadingBook &&
+            !loadingChapter && !error && !tocOpen && !menuOpen && !musicOpen && !notesOpen && !selectionTarget && !aiOpen),
+        readerRef,
+        headerRef,
+    });
     const prevChapter = activeIndex > 0 ? chapters[activeIndex - 1] : null;
     const nextChapter =
         activeIndex >= 0 && activeIndex < chapters.length - 1

@@ -1,13 +1,9 @@
+import { encodeReadingPosition } from "../utils/readerPosition";
+
 const API_URL = "http://localhost:3000/api/ai";
 
 export async function askReader(bookId, { chapterId, action, prompt, snapshot }, token, signal) {
-    let position = null;
-    if (snapshot) {
-        const bytes = new TextEncoder().encode(snapshot.text);
-        const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-        const digest = Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("");
-        position = { start: snapshot.start, end: snapshot.text.length, digest };
-    }
+    const position = await encodeReadingPosition(snapshot);
 
     const response = await fetch(`${API_URL}/${bookId}`, {
         method: "POST",

@@ -3,6 +3,7 @@ import { useAuth } from "./context/AuthContext";
 import DashboardPage from "./pages/DashboardPage";
 import LoginPage from "./pages/LoginPage";
 import ReaderPage from "./pages/ReaderPage";
+import ReadingInsightsPage from "./pages/ReadingInsightsPage";
 import RegisterPage from "./pages/RegisterPage";
 import VerifyEmailPage from "./pages/VerifyEmailPage";
 
@@ -41,6 +42,14 @@ export default function App() {
         element={
           <RouteGuard requireAuth redirectTo="/login">
             <ReaderPage />
+          </RouteGuard>
+        }
+      />
+      <Route
+        path="/insights"
+        element={
+          <RouteGuard requireAuth redirectTo="/login">
+            <ReadingInsightsPage />
           </RouteGuard>
         }
       />

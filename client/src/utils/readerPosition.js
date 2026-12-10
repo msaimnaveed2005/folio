@@ -2,7 +2,7 @@ function compactText(fragment) {
     return fragment.textContent.replace(/\s/gu, "");
 }
 
-function findVisibleEnd(prose, headerBottom) {
+function findVisibleEdge(prose, headerBottom, atEnd) {
     const spread = prose.closest("[data-reader-viewport]")?.getBoundingClientRect();
     const bounds = {
         left: Math.max(0, spread?.left ?? 0),
@@ -20,19 +20,21 @@ function findVisibleEnd(prose, headerBottom) {
         );
     }
 
-    for (let node = walker.lastChild(); node; node = walker.previousNode()) {
+    for (let node = atEnd ? walker.lastChild() : walker.nextNode(); node;
+        node = atEnd ? walker.previousNode() : walker.nextNode()) {
         const length = node.length;
         if (!node.data.trim()) continue;
         range.selectNodeContents(node);
         if (!hasVisibleLine() || getComputedStyle(node.parentElement).visibility !== "visible") continue;
 
-        // Search suffixes so text nodes that wrap into later columns stop at the visible column.
+        // Search prefixes or suffixes so wrapped text stops at the visible column.
         let first = 0;
         let last = length;
         while (last - first > 1) {
             const middle = Math.floor((first + last) / 2);
-            range.setStart(node, middle);
-            if (hasVisibleLine()) first = middle;
+            if (atEnd) range.setStart(node, middle);
+            else range.setEnd(node, middle);
+            if (hasVisibleLine() === atEnd) first = middle;
             else last = middle;
         }
 
@@ -40,7 +42,7 @@ function findVisibleEnd(prose, headerBottom) {
         range.setEnd(node, last);
         const rect = range.getBoundingClientRect();
         if (rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1) {
-            range.collapse(false);
+            range.collapse(!atEnd);
             return range;
         }
     }
@@ -54,7 +56,7 @@ export function captureReadingPosition(prose, headerBottom, selectedRange) {
     if (selectedRange && (!prose.contains(selectedRange.startContainer) || !prose.contains(selectedRange.endContainer))) {
         return null;
     }
-    const visibleEnd = findVisibleEnd(prose, headerBottom);
+    const visibleEnd = findVisibleEdge(prose, headerBottom, true);
     if (!visibleEnd) return null;
 
     const endpoint = selectedRange || visibleEnd;
@@ -76,4 +78,26 @@ export function captureReadingPosition(prose, headerBottom, selectedRange) {
     if (text.length - start > 1200 || start >= text.length) return null;
 
     return { text, start };
+}
+
+export function captureVisibleReadingWindow(prose, headerBottom) {
+    const visible = captureReadingPosition(prose, headerBottom);
+    if (!visible) return null;
+
+    const first = findVisibleEdge(prose, headerBottom, false);
+    if (!first) return null;
+
+    const prefix = document.createRange();
+    prefix.selectNodeContents(prose);
+    prefix.setEnd(first.startContainer, first.startOffset);
+    const start = compactText(prefix.cloneContents()).length;
+    return start < visible.text.length ? { ...visible, start } : null;
+}
+
+export async function encodeReadingPosition(snapshot) {
+    if (!snapshot) return null;
+    const bytes = new TextEncoder().encode(snapshot.text);
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    const digest = Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    return { start: snapshot.start, end: snapshot.text.length, digest };
 }

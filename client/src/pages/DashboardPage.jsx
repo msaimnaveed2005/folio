@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { deleteBookById, fetchUserBooks } from "../api/bookApi";
 import BookCard from "../components/BookCard";
 import BookUploadModal from "../components/BookUploadModal";
@@ -109,14 +109,19 @@ export default function DashboardPage() {
                         </p>
                     </div>
 
-                    <button
-                        type="button"
-                        onClick={() => setIsUploadModalOpen(true)}
-                        className="min-h-11 rounded-control bg-forest px-5 text-sm font-medium text-white transition hover:bg-forest-hover flex items-center justify-center gap-2 self-start sm:self-auto shadow-sm"
-                    >
-                        <span>+</span>
-                        <span>Upload EPUB</span>
-                    </button>
+                    <div className="flex flex-wrap gap-2">
+                        <Link to="/insights" className="inline-flex min-h-11 items-center rounded-control border border-border bg-surface px-4 text-sm font-medium text-forest transition hover:bg-surface-raised">
+                            Reading Insights
+                        </Link>
+                        <button
+                            type="button"
+                            onClick={() => setIsUploadModalOpen(true)}
+                            className="min-h-11 rounded-control bg-forest px-5 text-sm font-medium text-white transition hover:bg-forest-hover flex items-center justify-center gap-2 shadow-sm"
+                        >
+                            <span>+</span>
+                            <span>Upload EPUB</span>
+                        </button>
+                    </div>
                 </div>
 
                 {/* Bookshelf Grid or States */}

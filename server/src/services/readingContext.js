@@ -8,11 +8,14 @@ export function verifyReadingPosition(plainText, position) {
     const text = decodeHTML(plainText);
     let count = 0;
     let selectionStart = 0;
+    let wordIndex = 0;
+    let firstCompleteWord = 0;
 
     for (const word of text.matchAll(/\S+/gu)) {
         const nextCount = count + word[0].length;
         if (position.start >= count && position.start < nextCount) {
             selectionStart = word.index + position.start - count;
+            firstCompleteWord = wordIndex + Number(position.start > count);
         }
         if (position.end <= nextCount) {
             const prefix = text.slice(0, word.index + position.end - count);
@@ -24,9 +27,14 @@ export function verifyReadingPosition(plainText, position) {
                 selection: position.start === undefined
                     ? ""
                     : prefix.slice(selectionStart).replace(/\s+/gu, " ").trim(),
+                wordRange: position.start === undefined ? null : {
+                    start: firstCompleteWord,
+                    end: wordIndex + Number(position.end === nextCount),
+                },
             };
         }
         count = nextCount;
+        wordIndex++;
     }
 
     return null;

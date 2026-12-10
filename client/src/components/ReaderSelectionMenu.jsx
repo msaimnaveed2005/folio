@@ -15,6 +15,7 @@ function SelectionPopoverBody({
     onCreateHighlight,
     onUpdateAnnotation,
     onDeleteAnnotation,
+    onAskFolio,
 }) {
     const isEdit = target.mode === "edit";
     const initialColor = isEdit ? target.annotation.color || "yellow" : "yellow";
@@ -66,7 +67,7 @@ function SelectionPopoverBody({
 
             <div
                 role="dialog"
-                aria-label={isEdit ? "Edit passage annotation" : "Annotate selected text"}
+                aria-label={isEdit ? "Edit passage annotation" : "Selected passage actions"}
                 style={{
                     left: `${left}px`,
                     top: `${top}px`,
@@ -130,6 +131,17 @@ function SelectionPopoverBody({
                         )}
                     </div>
                 </div>
+
+                {!isEdit && target.aiSnapshot && (
+                    <div className={`mt-2 flex gap-2 border-t pt-2 ${themeStyles.border}`}>
+                        {[["explain", "Explain"], ["translate", "Translate"]].map(([action, label]) => (
+                            <button key={action} type="button" onClick={() => onAskFolio(action)}
+                                className={`min-h-8 rounded-control border px-2.5 text-xs font-medium ${themeStyles.border} ${themeStyles.hoverItem}`}>
+                                {label}
+                            </button>
+                        ))}
+                    </div>
+                )}
 
                 {showNoteBox && (
                     <form onSubmit={handleSaveNote} className="mt-3 space-y-2">

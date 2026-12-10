@@ -267,6 +267,7 @@ const SpreadLeafFace = memo(function SpreadLeafFace({
                 <div ref={stageBoxRef} className="relative flex-1 min-h-0 w-full flex items-start">
                     <div
                         ref={viewportRef}
+                        data-reader-viewport=""
                         style={{
                             height: layout.snappedHeight ? `${layout.snappedHeight}px` : "100%",
                             "--book-img-max-h": `${layout.imgMaxHeight}px`,

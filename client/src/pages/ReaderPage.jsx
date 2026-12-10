@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { askReader } from "../api/aiApi";
 import {
     createAnnotation,
     deleteAnnotation,
@@ -14,6 +15,7 @@ import {
     uploadTrackFile,
 } from "../api/musicApi";
 import { fetchReadingProgress, saveReadingProgress } from "../api/progressApi";
+import ReaderAiDialog from "../components/ReaderAiDialog";
 import ReaderAppearanceMenu from "../components/ReaderAppearanceMenu";
 import ReaderBookSpread from "../components/ReaderBookSpread";
 import ReaderMusicMenu from "../components/ReaderMusicMenu";
@@ -22,6 +24,7 @@ import ReaderSelectionMenu from "../components/ReaderSelectionMenu";
 import ReaderTocDrawer from "../components/ReaderTocDrawer";
 import { useAuth } from "../context/AuthContext";
 import { createAmbientEngine } from "../utils/ambientAudio";
+import { captureReadingPosition } from "../utils/readerPosition";
 import { applyHighlightsToHtml, captureSelectionAnchor } from "../utils/textAnchor";
 
 const READER_THEMES = {
@@ -224,6 +227,7 @@ export default function ReaderPage() {
     const [menuOpen, setMenuOpen] = useState(false);
     const [musicOpen, setMusicOpen] = useState(false);
     const [notesOpen, setNotesOpen] = useState(false);
+    const [aiTarget, setAiTarget] = useState(null);
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [prefs, setPrefs] = useState(loadSavedPrefs);
     const [openAtEnd, setOpenAtEnd] = useState(false);
@@ -245,6 +249,9 @@ export default function ReaderPage() {
     const [musicError, setMusicError] = useState("");
 
     const chapterCacheRef = useRef(new Map());
+    const readerRef = useRef(null);
+    const headerRef = useRef(null);
+    const progressWriteRef = useRef(null);
     const bookmarkPendingRef = useRef(false);
     const ambientEngineRef = useRef(null);
     const audioElRef = useRef(null);
@@ -255,6 +262,7 @@ export default function ReaderPage() {
     const fontClass = READER_FONTS[prefs.fontFamily] || "font-serif";
     const isBookMode = (prefs.layout || "scroll") === "spread";
     const activeIndex = chapters.findIndex((c) => c._id === activeChapterId);
+    const aiOpen = aiTarget?.bookId === bookId && aiTarget?.chapterId === activeChapterId;
     const prevChapter = activeIndex > 0 ? chapters[activeIndex - 1] : null;
     const nextChapter =
         activeIndex >= 0 && activeIndex < chapters.length - 1
@@ -433,16 +441,23 @@ export default function ReaderPage() {
                         ? Math.round(((idx + 1) / chapters.length) * 100)
                         : 0;
 
-                saveReadingProgress(
-                    bookId,
-                    {
-                        chapterId: activeChapterId,
-                        chapterIndex: resolved.chapterIndex,
-                        unit: cumulativeUnits,
-                        completionPercentage: pct,
-                    },
-                    accessToken
-                ).catch(() => {});
+                // Preserve chapter order when a newer turn occurs before the last progress write finishes.
+                const previousWrite = progressWriteRef.current;
+                const pending = previousWrite?.bookId === bookId ? previousWrite.pending : Promise.resolve();
+                const nextWrite = pending.then(() => {
+                    if (cancelled) return;
+                    return saveReadingProgress(
+                        bookId,
+                        {
+                            chapterId: activeChapterId,
+                            chapterIndex: resolved.chapterIndex,
+                            unit: cumulativeUnits,
+                            completionPercentage: pct,
+                        },
+                        accessToken
+                    );
+                }).catch(() => {});
+                progressWriteRef.current = { bookId, chapterId: activeChapterId, pending: nextWrite };
             } catch (err) {
                 if (!cancelled) {
                     setError(err.message || "Failed to load chapter");
@@ -652,8 +667,44 @@ export default function ReaderPage() {
         const captured = captureSelectionAnchor(proseEl, sel);
         if (captured) {
             setActiveHighlightId(null);
-            setSelectionTarget({ mode: "create", ...captured });
+            const headerBottom = headerRef.current?.getBoundingClientRect().bottom ?? 0;
+            const aiSnapshot = captureReadingPosition(proseEl, headerBottom, sel.getRangeAt(0));
+            setSelectionTarget({ mode: "create", ...captured, aiSnapshot });
         }
+    }
+
+    function openAskFolio(action = "ask") {
+        if (loadingChapter || !chapter || chapter._id !== activeChapterId) return;
+
+        const fromSelection = action !== "ask";
+        const headerBottom = headerRef.current?.getBoundingClientRect().bottom ?? 0;
+        const snapshot = fromSelection
+            ? selectionTarget?.aiSnapshot
+            : captureReadingPosition(readerRef.current?.querySelector(".reader-prose"), headerBottom);
+        if (fromSelection && !snapshot) return;
+
+        setMenuOpen(false);
+        setMusicOpen(false);
+        setNotesOpen(false);
+        setTocOpen(false);
+        setSelectionTarget(null);
+        window.getSelection()?.removeAllRanges();
+        setAiTarget({
+            bookId,
+            chapterId: activeChapterId,
+            chapterNumber: chapter.chapterIndex + 1,
+            quote: fromSelection ? selectionTarget.selectedText : "",
+            action,
+            snapshot,
+        });
+    }
+
+    async function handleAskFolio(input, signal) {
+        const progress = progressWriteRef.current;
+        if (progress?.bookId === bookId && progress.chapterId === input.chapterId) {
+            await progress.pending;
+        }
+        return askReader(bookId, input, accessToken, signal);
     }
 
     function handlePassageClick(e) {
@@ -864,6 +915,7 @@ export default function ReaderPage() {
                 menuOpen ||
                 musicOpen ||
                 notesOpen ||
+                aiOpen ||
                 Boolean(selectionTarget)
             ) {
                 return;
@@ -886,6 +938,7 @@ export default function ReaderPage() {
         menuOpen,
         musicOpen,
         notesOpen,
+        aiOpen,
         selectionTarget,
         activeChapterId,
     ]);
@@ -914,12 +967,13 @@ export default function ReaderPage() {
 
     return (
         <div
+            ref={readerRef}
             className={`min-h-screen transition-colors duration-200 ${themeStyles.page} ${fontClass}`}
         >
             {/* Top Reader Bar */}
-            <header className={`sticky top-0 z-30 border-b ${themeStyles.surface} ${themeStyles.border}`}>
+            <header ref={headerRef} className={`sticky top-0 z-30 border-b ${themeStyles.surface} ${themeStyles.border}`}>
                 <div
-                    className={`mx-auto flex items-center justify-between gap-3 py-2.5 font-sans ${
+                    className={`mx-auto flex flex-wrap items-center justify-between gap-2 py-2.5 font-sans sm:flex-nowrap sm:gap-3 ${
                         isBookMode ? "max-w-full px-4 sm:px-6" : "max-w-4xl px-4"
                     }`}
                 >
@@ -935,7 +989,7 @@ export default function ReaderPage() {
                         </span>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                         {chapters.length > 0 && activeIndex >= 0 && (
                             <span className={`hidden md:inline text-xs mr-1 ${themeStyles.muted}`}>
                                 Ch. {activeIndex + 1} of {chapters.length} • {completionPct}%
@@ -994,6 +1048,17 @@ export default function ReaderPage() {
                             }`}
                         >
                             Notes{noteCount > 0 ? ` (${noteCount})` : ""}
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={() => openAskFolio()}
+                            disabled={loadingChapter || !chapter || chapter._id !== activeChapterId}
+                            aria-haspopup="dialog"
+                            aria-label="Ask Folio"
+                            className={`min-h-11 rounded-control border px-2.5 text-sm font-medium sm:px-3 cursor-pointer disabled:opacity-40 ${themeStyles.border} ${themeStyles.hoverItem}`}
+                        >
+                            Ask<span className="hidden sm:inline"> Folio</span>
                         </button>
 
                         <button
@@ -1106,7 +1171,7 @@ export default function ReaderPage() {
                     onNextChapter={handleNextChapter}
                     initialAtEnd={openAtEnd}
                     onClearInitialAtEnd={clearInitialAtEnd}
-                    menuOpen={menuOpen || musicOpen || notesOpen || Boolean(selectionTarget)}
+                    menuOpen={menuOpen || musicOpen || notesOpen || aiOpen || Boolean(selectionTarget)}
                     tocOpen={tocOpen}
                     onPassageMouseUp={handlePassageMouseUp}
                     onPassageClick={handlePassageClick}
@@ -1172,7 +1237,17 @@ export default function ReaderPage() {
                 onCreateHighlight={handleCreateHighlight}
                 onUpdateAnnotation={handleUpdateAnnotation}
                 onDeleteAnnotation={handleDeleteAnnotation}
+                onAskFolio={openAskFolio}
             />
+
+            {aiOpen && (
+                <ReaderAiDialog
+                    target={aiTarget}
+                    themeStyles={themeStyles}
+                    onAsk={handleAskFolio}
+                    onClose={() => setAiTarget(null)}
+                />
+            )}
 
             <ReaderTocDrawer
                 isOpen={tocOpen}

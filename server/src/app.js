@@ -7,6 +7,7 @@ import bookRouter from "./routes/book.routes.js";
 import progressRouter from "./routes/progress.routes.js";
 import musicRouter from "./routes/music.routes.js";
 import annotationRouter from "./routes/annotation.routes.js";
+import aiRouter from "./routes/ai.routes.js";
 
 const app = express();
 
@@ -40,5 +41,6 @@ app.use("/api/books", bookRouter);
 app.use("/api/progress", progressRouter);
 app.use("/api/music", musicRouter);
 app.use("/api/annotations", annotationRouter);
+app.use("/api/ai", aiRouter);
 
 export default app;

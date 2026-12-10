@@ -26,6 +26,7 @@ import { useAuth } from "../context/AuthContext";
 import { createAmbientEngine } from "../utils/ambientAudio";
 import { captureReadingPosition } from "../utils/readerPosition";
 import { applyHighlightsToHtml, captureSelectionAnchor } from "../utils/textAnchor";
+import { useOriginalBookFont } from "../utils/useOriginalBookFont";
 
 const READER_THEMES = {
     light: {
@@ -187,7 +188,7 @@ const READER_FONTS = {
 const PREFS_KEY = "folio-reader-prefs";
 const DEFAULT_PREFS = {
     theme: "light",
-    fontFamily: "serif",
+    fontFamily: "original",
     fontSize: 18,
     layout: "scroll",
     bookStyle: "classic",
@@ -260,6 +261,10 @@ export default function ReaderPage() {
 
     const themeStyles = READER_THEMES[prefs.theme] || READER_THEMES.light;
     const fontClass = READER_FONTS[prefs.fontFamily] || "font-serif";
+    const originalFont = useOriginalBookFont(
+        book?._id === bookId ? bookId : null, accessToken, prefs.fontFamily === "original"
+    );
+    const contentFontFamily = prefs.fontFamily === "original" ? originalFont : "inherit";
     const isBookMode = (prefs.layout || "scroll") === "spread";
     const activeIndex = chapters.findIndex((c) => c._id === activeChapterId);
     const aiOpen = aiTarget?.bookId === bookId && aiTarget?.chapterId === activeChapterId;
@@ -1162,6 +1167,7 @@ export default function ReaderPage() {
                     chapter={annotatedChapter}
                     fontSize={prefs.fontSize}
                     fontClass={fontClass}
+                    contentFontFamily={contentFontFamily}
                     themeStyles={themeStyles}
                     bookStyle={prefs.bookStyle || "classic"}
                     hasPrevChapter={Boolean(prevChapter)}
@@ -1194,8 +1200,9 @@ export default function ReaderPage() {
                         <div
                             onMouseUp={handlePassageMouseUp}
                             onClick={handlePassageClick}
+                            data-reader-typeface={contentFontFamily ? "" : undefined}
                             className={`reader-prose ${themeStyles.isDark ? "folio-hl-dark" : ""}`}
-                            style={{ fontSize: `${prefs.fontSize}px` }}
+                            style={{ fontSize: `${prefs.fontSize}px`, fontFamily: contentFontFamily }}
                             dangerouslySetInnerHTML={{ __html: annotatedChapter.htmlContent }}
                         />
 

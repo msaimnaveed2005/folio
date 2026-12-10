@@ -105,6 +105,7 @@ function ChapterTrack({
     htmlStartsWithHeading,
     chapter,
     fontSize,
+    contentFontFamily,
     lineHeightPx,
     isRealDeskSpread,
     themeStyles,
@@ -163,11 +164,13 @@ function ChapterTrack({
             <div
                 onMouseUp={onPassageMouseUp}
                 onClick={onPassageClick}
+                data-reader-typeface={contentFontFamily ? "" : undefined}
                 className={`reader-prose ${isRealDeskSpread ? "reader-book-prose px-0.5" : ""} ${
                     themeStyles.isDark ? "folio-hl-dark" : ""
                 }`}
                 style={{
                     fontSize: `${effectiveFontSize}px`,
+                    fontFamily: contentFontFamily,
                     lineHeight: lineHeightPx ? `${lineHeightPx}px` : undefined,
                 }}
                 dangerouslySetInnerHTML={{ __html: chapter.htmlContent }}
@@ -189,6 +192,7 @@ const SpreadLeafFace = memo(function SpreadLeafFace({
     spread,
     layout,
     fontSize,
+    contentFontFamily,
     isFramed,
     isDesktop,
     isRealDeskSpread,
@@ -303,6 +307,7 @@ const SpreadLeafFace = memo(function SpreadLeafFace({
                             htmlStartsWithHeading={htmlStartsWithHeading}
                             chapter={chapter}
                             fontSize={fontSize}
+                            contentFontFamily={contentFontFamily}
                             lineHeightPx={layout.lineHeightPx}
                             isRealDeskSpread={isRealDeskSpread}
                             themeStyles={themeStyles}
@@ -384,6 +389,7 @@ export default function ReaderBookSpread({
     chapter,
     fontSize,
     fontClass,
+    contentFontFamily,
     themeStyles,
     bookStyle = "classic",
     hasPrevChapter,
@@ -443,6 +449,7 @@ export default function ReaderBookSpread({
     const htmlStartsWithHeading = /^\s*(?:<div[^>]*>\s*)*<h[1-3]\b/i.test(
         chapter.htmlContent || ""
     );
+    const fontSig = `${fontSize}:${fontClass}:${contentFontFamily || ""}`;
 
     const cancelAnimation = useCallback(() => {
         if (animRafRef.current) {
@@ -665,7 +672,7 @@ export default function ReaderBookSpread({
     }, [
         chapter._id,
         fontSize,
-        fontClass,
+        fontSig,
         bookStyle,
         isFramed,
         layout.columns,
@@ -894,6 +901,7 @@ export default function ReaderBookSpread({
             chapter,
             layout,
             fontSize,
+            contentFontFamily,
             isFramed,
             isDesktop,
             isRealDeskSpread,
@@ -916,6 +924,7 @@ export default function ReaderBookSpread({
             canGoNext,
             canGoPrev,
             chapter,
+            contentFontFamily,
             fontSize,
             handleNextTrigger,
             handlePrevTrigger,

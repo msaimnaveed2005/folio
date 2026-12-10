@@ -11,6 +11,7 @@ const THEME_OPTIONS = [
 ];
 
 const FONT_OPTIONS = [
+    { id: "original", label: "Original book font", className: "col-span-2 font-serif" },
     { id: "serif", label: "Literata", className: "font-serif" },
     { id: "cormorant", label: "Cormorant", className: "font-cormorant" },
     { id: "lora", label: "Lora", className: "font-lora" },
@@ -85,6 +86,7 @@ export default function ReaderAppearanceMenu({
                                 <button
                                     key={font.id}
                                     type="button"
+                                    aria-pressed={active}
                                     onClick={() => onUpdatePrefs({ fontFamily: font.id })}
                                     className={`min-h-11 rounded-control border px-2 text-sm font-medium transition ${font.className} ${active
                                         ? themeStyles.activeChip

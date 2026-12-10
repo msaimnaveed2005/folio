@@ -4,6 +4,7 @@ import bookModel from "../models/book.model.js";
 import chapterModel from "../models/chapter.model.js";
 import progressModel from "../models/progress.model.js";
 import { extractEpubImage, parseEpubFile } from "../services/epub.service.js";
+import { readEpubFont, readEpubTypeface } from "../services/epubTypeface.service.js";
 
 /**
  * Upload and parse a new EPUB book.
@@ -163,6 +164,37 @@ export async function getChapter(req, res) {
     } catch (error) {
         console.error("Get chapter error:", error);
         return res.status(500).json({ message: "Server error fetching chapter content" });
+    }
+}
+
+/** Resolve publisher typography for an owned book, including books uploaded before this feature. */
+export async function getBookTypeface(req, res) {
+    try {
+        const { font } = req.query;
+        if (font !== undefined && typeof font !== "string") {
+            return res.status(400).json({ message: "A single font path is required." });
+        }
+
+        const book = await bookModel.findOne({ _id: req.params.id, userId: req.user.id })
+            .select("format filePath").lean();
+        if (!book) return res.status(404).json({ message: "Book not found." });
+
+        const hasEpub = book.format === "epub" && fs.existsSync(book.filePath);
+        if (font !== undefined) {
+            const asset = hasEpub ? await readEpubFont(book.filePath, font) : null;
+            if (!asset) return res.status(404).json({ message: "Embedded font not found." });
+
+            res.setHeader("Content-Type", asset.mime);
+            res.setHeader("X-Content-Type-Options", "nosniff");
+            res.setHeader("Cache-Control", "private, max-age=3600");
+            return res.send(asset.font);
+        }
+
+        const typography = hasEpub ? await readEpubTypeface(book.filePath) : { families: [], faces: [] };
+        return res.json(typography);
+    } catch (error) {
+        console.error("Get EPUB typeface error:", error.name);
+        return res.status(500).json({ message: "Could not load the original book font." });
     }
 }
 

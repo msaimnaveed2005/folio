@@ -17,6 +17,8 @@ bookRouter.post("/upload", uploadBook, bookController.uploadBook);
 // 2. Fetch all books for the authenticated user's bookshelf
 bookRouter.get("/", bookController.getUserBooks);
 
+bookRouter.get("/:id/typeface", bookController.getBookTypeface);
+
 // 3. Fetch a specific book details and Table of Contents
 bookRouter.get("/:id", bookController.getBookById);
 

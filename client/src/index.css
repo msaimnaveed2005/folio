@@ -104,6 +104,10 @@
   max-width: 100% !important;
   box-sizing: border-box !important;
 }
+
+.reader-prose[data-reader-typeface] :where([style*="font-family" i], [style*="font:" i], font[face]) {
+  font-family: inherit !important;
+}
 .reader-prose p {
   margin-bottom: 1.2em;
 }

@@ -20,7 +20,10 @@
         "mongoose": "^8.9.0",
         "morgan": "^1.10.0",
         "multer": "^2.5.0",
-        "nodemailer": "^6.9.16"
+        "nodemailer": "^6.9.16",
+        "postcss": "^8.5.32",
+        "postcss-value-parser": "^4.2.0",
+        "sax": "^1.6.1"
     },
     "devDependencies": {
         "nodemon": "^3.1.9"

@@ -4,7 +4,7 @@ const API_URL = "http://localhost:3000/api/books";
  * Shared fetch helper for book endpoints.
  * Automatically injects the in-memory Bearer token.
  */
-async function request(endpoint, { method = "GET", body, token, isFormData = false } = {}) {
+async function request(endpoint, { method = "GET", body, token, isFormData = false, signal, binary = false } = {}) {
     const headers = {};
 
     if (token) {
@@ -20,8 +20,10 @@ async function request(endpoint, { method = "GET", body, token, isFormData = fal
         headers,
         credentials: "include",
         body: isFormData ? body : body ? JSON.stringify(body) : undefined,
+        signal,
     });
 
+    if (binary && response.ok) return response.arrayBuffer();
     const data = await response.json().catch(() => ({}));
 
     if (!response.ok) {
@@ -76,6 +78,14 @@ export function fetchChapterContent(bookId, chapterId, token) {
         method: "GET",
         token,
     });
+}
+
+export function fetchBookTypeface(bookId, token, signal) {
+    return request(`/${bookId}/typeface`, { token, signal });
+}
+
+export function fetchEmbeddedBookFont(bookId, path, token, signal) {
+    return request(`/${bookId}/typeface?font=${encodeURIComponent(path)}`, { token, signal, binary: true });
 }
 
 /**
